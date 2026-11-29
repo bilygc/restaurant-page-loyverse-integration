@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { FakeClock } from '../common/clock';
 import { PosGatewayError } from '../common/errors';
+import { isUuid } from '../common/util';
 import { FakePosGateway, InMemoryDatabase, makeConfig, newItem, newOrder } from '../testing/fakes';
 import type { AppConfig } from '../config/env';
 import { OutboxWorker } from './outbox.worker';
 
 const T0 = Date.parse('2026-11-15T12:00:00.000Z');
+// UUID-shaped fixture: order_items.variant_id now always holds a real
+// Loyverse variant UUID (never a 'variant-*' placeholder that 400s).
+const VARIANT_ID = '00000000-0000-0000-0000-000000000001';
 
 const setup = (config: AppConfig = makeConfig()) => {
   const db = new InMemoryDatabase();
@@ -15,7 +19,7 @@ const setup = (config: AppConfig = makeConfig()) => {
 
   const seed = async () => {
     const { order } = await db.insertOrder(newOrder({ origin: 'web', sync_status: 'pending' }), [
-      newItem({ variant_id: 'variant-taco-pastor' }),
+      newItem({ variant_id: VARIANT_ID }),
     ]);
     const job = await db.enqueueCreateReceiptJob(order.id, clock.now());
     return { order, job };
@@ -35,9 +39,7 @@ describe('OutboxWorker (flow D / H6 / H1)', () => {
     expect(pos.createCalls[0].storeId).toBe('store-1');
     expect(pos.createCalls[0].paymentTypeId).toBe('payment-type-1');
     expect(pos.createCalls[0].totalCentavos).toBe(15000);
-    expect(pos.createCalls[0].lineItems).toEqual([
-      { variantId: 'variant-taco-pastor', quantity: 2 },
-    ]);
+    expect(pos.createCalls[0].lineItems).toEqual([{ variantId: VARIANT_ID, quantity: 2 }]);
     const updated = db.orders.get(order.id);
     expect(updated?.loyverse_receipt_number).toBe('R-NEW');
     expect(updated?.sync_status).toBe('synced');
@@ -70,12 +72,32 @@ describe('OutboxWorker (flow D / H6 / H1)', () => {
 
   it('self-heals a pending order that has no outbox job (enqueue failed at checkout)', async () => {
     const { db, pos, worker } = setup();
-    await db.insertOrder(newOrder({ sync_status: 'pending' }), [newItem({ variant_id: 'v1' })]);
+    await db.insertOrder(newOrder({ sync_status: 'pending' }), [newItem({ variant_id: VARIANT_ID })]);
     expect([...db.jobs.values()]).toHaveLength(0);
     await worker.processPending();
     expect([...db.jobs.values()]).toHaveLength(1);
     expect(pos.createCalls).toHaveLength(1);
     expect([...db.orders.values()][0].sync_status).toBe('synced');
+  });
+
+  it('NEVER lets a non-UUID variant reach POST /receipts (isUuid guard)', async () => {
+    const { db, pos, worker, clock } = setup();
+    const { order } = await db.insertOrder(
+      newOrder({ origin: 'web', sync_status: 'pending' }),
+      [
+        newItem({ variant_id: VARIANT_ID }),
+        newItem({ variant_id: 'variant-taco-pastor' }), // dummy string that 400s on Loyverse
+      ],
+    );
+    await db.enqueueCreateReceiptJob(order.id, clock.now());
+    await worker.processPending();
+
+    expect(pos.createCalls).toHaveLength(1);
+    expect(pos.createCalls[0].lineItems).toEqual([{ variantId: VARIANT_ID, quantity: 2 }]);
+    for (const line of pos.createCalls[0].lineItems) {
+      expect(isUuid(line.variantId)).toBe(true);
+      expect(line.variantId).not.toContain('variant-');
+    }
   });
 
   it('keeps the paid order on a POS rate-limit failure and reschedules with backoff', async () => {

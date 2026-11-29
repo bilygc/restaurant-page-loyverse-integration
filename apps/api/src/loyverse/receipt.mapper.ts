@@ -1,7 +1,7 @@
 import {
   MAX_NAME_LENGTH,
   MAX_NOTE_LENGTH,
-  centavosToDecimalString,
+  centavosToDecimalNumber,
   computeTotalCentavos,
   decimalToCentavos,
 } from '@restaurant/shared';
@@ -15,16 +15,36 @@ import type {
 
 export interface ReceiptCreatePayload {
   store_id: string;
-  /** Writable reference we set to our own order id (H1 / reconciliation). */
+  /**
+   * Writable reference we set to our own order id (H1 / reconciliation),
+   * truncated to Loyverse's 20-char limit via toOrderRef (a full UUID 400s).
+   */
   order: string;
   source: string;
   note: string;
   line_items: Array<{ variant_id: string; quantity: number }>;
-  /** A single payment (payment_type_id + amount). */
-  payments: Array<{ payment_type_id: string; amount: string }>;
+  /** A single payment. Loyverse requires a NUMERIC `money_amount`, not a string `amount`. */
+  payments: Array<{ payment_type_id: string; money_amount: number }>;
 }
 
 export const MAX_RECEIPT_NOTE_LENGTH = 480;
+
+/**
+ * Loyverse caps the writable `order` field at 20 characters: POST /receipts
+ * rejects a longer value with 400 INVALID_VALUE ("The value cannot contain more
+ * than 20 characters" on object.order). Our order ids are 36-char UUIDs, so we
+ * derive a deterministic, <=20-char reference by dropping hyphens and slicing.
+ * createReceipt (which writes `order`) and findReceiptByOrder (which queries
+ * `order=`) MUST use this exact same function so reconciliation always matches
+ * the value we wrote. Pure and total: guards non-string input and never throws,
+ * so a bad id can never break the synchronous receipt mapping.
+ */
+export const ORDER_REF_MAX_LENGTH = 20;
+
+export function toOrderRef(orderId: string): string {
+  if (typeof orderId !== 'string') return '';
+  return orderId.replace(/-/g, '').slice(0, ORDER_REF_MAX_LENGTH);
+}
 
 /**
  * `dining_option` is NOT writable on Loyverse receipts, so we carry it in the
@@ -49,7 +69,7 @@ export function buildDiningOptionNote(
 export function buildReceiptCreatePayload(input: CreateReceiptInput): ReceiptCreatePayload {
   return {
     store_id: input.storeId,
-    order: input.orderId,
+    order: toOrderRef(input.orderId),
     source: input.source,
     note: buildDiningOptionNote(input.diningOption, input.note),
     line_items: input.lineItems.map((line) => ({
@@ -59,7 +79,7 @@ export function buildReceiptCreatePayload(input: CreateReceiptInput): ReceiptCre
     payments: [
       {
         payment_type_id: input.paymentTypeId,
-        amount: centavosToDecimalString(input.totalCentavos),
+        money_amount: centavosToDecimalNumber(input.totalCentavos),
       },
     ],
   };

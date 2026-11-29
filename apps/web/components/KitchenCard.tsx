@@ -4,10 +4,9 @@ import type { KitchenOrderView } from '@restaurant/shared';
 import { formatElapsed, elapsedUrgency } from '@/lib/format';
 import {
   advanceLabel,
-  originBadgeClass,
-  originLabel,
   syncBadgeClass,
   syncLabel,
+  webOrderBadgeClass,
 } from '@/lib/kitchen';
 import { M } from '@/lib/messages';
 
@@ -43,14 +42,14 @@ export function KitchenCard({
 
   return (
     <article className="flex flex-col gap-3 rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-      {/* Header: short id + origin + dining badge + elapsed */}
+      {/* Header: short id + static "Web" badge + dining badge + elapsed */}
       <header className="flex items-start justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-base font-bold text-slate-900">#{folio}</span>
           <span
-            className={`rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ${originBadgeClass(order.origin)}`}
+            className={`rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ${webOrderBadgeClass}`}
           >
-            {originLabel(order.origin)}
+            {M.webOrderBadge}
           </span>
           {order.dining_option ? (
             <span

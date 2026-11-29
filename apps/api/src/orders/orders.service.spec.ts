@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PaymentRequiredError, ValidationError } from '../common/errors';
+import { isUuid } from '../common/util';
 import { FakeClock } from '../common/clock';
 import { StaticMenuPricelist } from '../menu/menu-pricelist';
 import { PaymentsService } from '../payments/payments.service';
@@ -29,7 +30,10 @@ describe('OrdersService (flow A: server-owned prices, simulated payment)', () =>
     expect(view.origin).toBe('web');
     expect(view.kitchen_state).toBe('nuevo');
     expect(view.sync_status).toBe('pending');
-    expect(view.items[0].variant_id).toBe('variant-taco-pastor');
+    // Real Loyverse variant ids are UUIDs. The old non-UUID placeholder
+    // ('variant-taco-pastor') made POST /receipts fail with 400 INVALID_VALUE_TYPE.
+    expect(view.items[0].variant_id).not.toBe('variant-taco-pastor');
+    expect(isUuid(view.items[0].variant_id)).toBe(true);
     expect(view.items[0].unit_price_centavos).toBe(3500);
     expect(gateway.charges[0].amountCentavos).toBe(9500);
     expect([...db.jobs.values()]).toHaveLength(1); // create_receipt job queued

@@ -68,6 +68,22 @@ describe('Kitchen API (e2e: PIN guard, state machine, validation, filter)', () =
     expect(bad.body.error.code).toBe('VALIDATION');
   });
 
+  it('SPLIT-SCREEN: GET /kitchen is WEB-ONLY (POS orders excluded)', async () => {
+    await db.insertOrder(newOrder({ kitchen_state: 'nuevo' }), [newItem()]);
+    await db.insertOrder(newOrder({ origin: 'pos', kitchen_state: 'nuevo' }), [newItem()]);
+    const res = await withPin(request(app.getHttpServer()).get('/kitchen')).expect(200);
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0].origin).toBe('web');
+  });
+
+  it('SPLIT-SCREEN: GET /kitchen?state= is WEB-ONLY (POS orders excluded)', async () => {
+    await db.insertOrder(newOrder({ kitchen_state: 'listo' }), [newItem()]);
+    await db.insertOrder(newOrder({ origin: 'pos', kitchen_state: 'listo' }), [newItem()]);
+    const res = await withPin(request(app.getHttpServer()).get('/kitchen?state=listo')).expect(200);
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0].origin).toBe('web');
+  });
+
   it('PATCH advances a valid transition', async () => {
     const { order } = await db.insertOrder(newOrder({ kitchen_state: 'nuevo' }), [newItem()]);
     const res = await withPin(

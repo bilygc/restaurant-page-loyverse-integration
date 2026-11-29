@@ -1,11 +1,11 @@
 /**
  * All user-facing strings (es-MX) live in ONE place (project invariant).
  * Components must not hardcode copy; import from this module instead.
- * Untrusted text (customer notes, POS notes, item names, dining_option) is
+ * Untrusted text (customer notes, item names, dining_option) is
  * NEVER stored here — those come from the API and are always rendered as text
  * by React.
  */
-import type { KitchenState, OrderOrigin, SyncStatus } from '@restaurant/shared';
+import type { KitchenState, SyncStatus } from '@restaurant/shared';
 
 export const M = {
   brandTitle: 'Restaurante',
@@ -51,8 +51,11 @@ export const M = {
   closedHeading: 'No estamos aceptando pedidos en este momento',
   closedBody: 'El menú no está disponible ahora. Vuelve a intentarlo más tarde.',
 
-  // ---- Kitchen screen ----
+  // ---- Kitchen screen (web-only board; POS orders live in Loyverse KDS) ----
+  kitchenMetaTitle: 'Cocina · Pedidos web',
   kitchenHeading: 'Pantalla de cocina',
+  kitchenScopeNote: 'Solo pedidos web. Los pedidos del POS se atienden en la KDS de Loyverse.',
+  webOrderBadge: 'Web',
   pinGateHeading: 'Acceso a cocina',
   pinGateSubtitle: 'Ingresa el PIN para ver los pedidos.',
   pinLabel: 'PIN de cocina',
@@ -69,7 +72,6 @@ export const M = {
   retryNow: 'Reintentar ahora',
   loading: 'Cargando pedidos…',
   emptyColumn: 'Sin pedidos',
-  originCaption: 'Origen',
   elapsedCaption: 'Tiempo',
   diningCaption: 'Servicio',
   noteCaption: 'Nota',
@@ -100,11 +102,6 @@ export const M = {
     synced: 'Sincronizado',
     failed: 'Con reintento',
   } as Record<SyncStatus, string>,
-
-  originLabels: {
-    web: 'Web',
-    pos: 'POS',
-  } as Record<OrderOrigin, string>,
 
   advanceLabels: {
     nuevo: 'Iniciar preparación',

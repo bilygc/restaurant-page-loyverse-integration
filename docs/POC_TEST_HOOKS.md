@@ -25,13 +25,12 @@ never use live keys, deploy, or touch production.
 2. **Env**: copy `.env.example` (see `docs/POC_ENV.md`). Set
    `NODE_ENV=development`, `PAYMENT_MODE=mock`, `SUPABASE_URL`,
    `SUPABASE_SERVICE_ROLE_KEY`, `LOYVERSE_ACCESS_TOKEN`, `LOYVERSE_STORE_ID`,
-   `LOYVERSE_PAYMENT_TYPE_ID`, a strong `LOYVERSE_WEBHOOK_TOKEN`, and
-   `KITCHEN_PIN` (min 4). **Never** use production keys.
+   `LOYVERSE_PAYMENT_TYPE_ID`, and `KITCHEN_PIN` (min 4).
+   `LOYVERSE_WEBHOOK_TOKEN` is legacy only (webhook REMOVED, 404) — safe to
+   leave unset; do not register any URL. **Never** use production keys.
 3. **Build/run**: `npm ci && npm run build && npm run start:prod -w @restaurant/api`.
    Sanity: `curl http://localhost:3000/health` → `{ "status": "ok" }`.
-4. **Webhook** needs a **public URL** (Render test service or temporary tunnel).
-   Register `POST <public>/loyverse/webhooks/receipts?token=<LOYVERSE_WEBHOOK_TOKEN>`.
-   (Alternatively send the `X-Webhook-Token` header.)
+4. **Webhook — REMOVED / DISABLED per split-screen (2026-11-22).** The webhook controller was removed; all `/loyverse/webhook*` routes return **404** (`apps/api/src/loyverse/webhook.e2e.spec.ts`). Do **not** register a public URL. POS stays in the Loyverse KDS; `/cocina` is web-only.
 5. **Verify the harness** (no real services): `npm run typecheck && npm test`.
 
 ## 2. Endpoints (canonical contract)
@@ -45,11 +44,11 @@ never use live keys, deploy, or touch production.
 | `GET`   | `/kitchen/orders?state=`      | `X-Kitchen-Pin`               | Explicit single-state filter (incl. `entregado`)                                                                         |
 | `GET`   | `/kitchen/stream`             | `X-Kitchen-Pin`               | Optional SSE board feed                                                                                                  |
 | `PATCH` | `/kitchen/orders/:id/state`   | `X-Kitchen-Pin`               | Flow C: forward-only transition (`{ "state": ... }`)                                                                     |
-| `POST`  | `/loyverse/webhooks/receipts` | `?token=` / `X-Webhook-Token` | Flow B: `receipts.update` trigger → canonical `GET /receipts/{n}` → POS order                                            |
+| ~~`POST`~~ | ~~`/loyverse/webhooks/receipts`~~ | — | **REMOVED (404)** — Flow B superseded per split-screen (2026-11-22); POS stays in the Loyverse KDS |
 
 Legacy aliases (kept so existing clients keep working): `GET /kitchen`,
-`PATCH /orders/:id/kitchen-state`, `KITCHEN_PIN` header,
-`POST /loyverse/webhook[?token=|<token>]`.
+`PATCH /orders/:id/kitchen-state`, `KITCHEN_PIN` header.
+The `POST /loyverse/webhook[?token=|<token>]` aliases were **removed (404)** per split-screen (2026-11-22).
 
 Replace `<API>`, `<PIN>`, `<TOKEN>`, `<ID>` below.
 
@@ -73,23 +72,26 @@ curl -N <API>/kitchen/stream -H "X-Kitchen-Pin: <PIN>"     # optional SSE
 curl -X PATCH <API>/kitchen/orders/<ID>/state -H "X-Kitchen-Pin: <PIN>" \
   -H 'Content-Type: application/json' -d '{"state":"en_preparacion"}'
 
-# Flow B — simulate the Loyverse receipts.update webhook (token required).
-curl -X POST "<API>/loyverse/webhooks/receipts?token=<TOKEN>" \
-  -H 'Content-Type: application/json' -d '{"receipt_number":"<R>"}'
+# Flow B — SUPERSEDED / REMOVED per split-screen (2026-11-22). Do not run:
+# the route returns 404 (see webhook.e2e.spec.ts). POS stays in the Loyverse KDS.
+# curl -X POST "<API>/loyverse/webhooks/receipts?token=<TOKEN>" \
+#   -H 'Content-Type: application/json' -d '{"receipt_number":"<R>"}'
 ```
 
 ## 4. Hook per hypothesis
+
+> **Flow B / H3, H4, H5-POS, H8-POS — SUPERSEDED / OUT OF SCOPE per split-screen (2026-11-22).** No POS ingestion: the webhook controller was removed (routes 404, see `webhook.e2e.spec.ts`) and POS stays in the Loyverse KDS. Only H1, H2, H5-web, H6, H7-web, and H8-web (own-receipt echo) apply.
 
 | Id     | Human hook                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Success criterion                                                                                                                                                                                    |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **H1** | `POST /orders`; open the Loyverse **back office** and find the receipt. `LoyversePosGateway.createReceipt` sends `store_id`, `line_items` (`variant_id`+quantity), a single `payments` (`payment_type_id`, 2-dec MXN `amount`), writable `order=<our-id>`, `source=restaurant-web`, and `[dining_option: ...]` in `note`. The outbox worker stores `receipt_number`.                                                                                                                                                     | Receipt appears with correct items/quantities/total. If Loyverse variant prices differ from `StaticMenuPricelist`, record the discrepancy.                                                           |
 | **H2** | With a Loyverse **KDS device** open, create a web order via API. **Capture a screenshot/video of the KDS NOT showing the order** (core premise §9.1).                                                                                                                                                                                                                                                                                                                                                                    | Evidence saved to the ADR; KDS has no order. **Gate premise.**                                                                                                                                       |
-| **H3** | Make a sale in the **POS**. It should reach our API via `POST /loyverse/webhooks/receipts?token=...` and/or the poller (`GET /receipts?store_id&updated_at_min[&cursor]`). Watch `GET /kitchen/orders` for an `origin:"pos"` card. In development the raw webhook body is logged with `POC_EVIDENCE` — attach it as evidence of the payload shape. Also create a web order and check whether its API-created receipt ALSO fires the webhook (it must be deduped, see H8). Measure latency; note which path delivered it. | POS sale visible in kitchen; delivery path + measured latency recorded.                                                                                                                              |
-| **H4** | Send a POS order **to kitchen before charging**, observe whether visible via API; then charge and observe again.                                                                                                                                                                                                                                                                                                                                                                                                         | Document whether visibility is at send-to-kitchen or only at payment; if only at payment, record limitation/alternative.                                                                             |
-| **H5** | Inspect a POS-origin card from `GET /kitchen/orders`: items, quantities, `line_note` (modifiers), `note`, `[dining_option: ...]` (from receipt note), `loyverse_receipt_number`, `created_at`.                                                                                                                                                                                                                                                                                                                           | Card carries everything the kitchen needs; list anything Loyverse does NOT expose.                                                                                                                   |
+| **H3 — OUT OF SCOPE (superseded)** | ~~Make a sale in the **POS**. It should reach our API via `POST /loyverse/webhooks/receipts?token=...` and/or the poller (`GET /receipts?store_id&updated_at_min[&cursor]`). Watch `GET /kitchen/orders` for an `origin:"pos"` card. In development the raw webhook body is logged with `POC_EVIDENCE` — attach it as evidence of the payload shape. Also create a web order and check whether its API-created receipt ALSO fires the webhook (it must be deduped, see H8). Measure latency; note which path delivered it.~~ — REMOVED: no POS ingestion (webhook controller removed, routes 404; no receipt poller). Do not run. | — |
+| **H4 — OUT OF SCOPE (superseded)** | Send a POS order **to kitchen before charging**, observe whether visible via API; then charge and observe again.                                                                                                                                                                                                                                                                                                                                                                                                         | Document whether visibility is at send-to-kitchen or only at payment; if only at payment, record limitation/alternative.                                                                             |
+| **H5 — OUT OF SCOPE (superseded)** | ~~Inspect a POS-origin card~~ — REMOVED: no POS ingestion (webhook 404). Web-only H5 checks modifiers/notes/dining-option on web cards only. | Card carries everything the kitchen needs; list anything Loyverse does NOT expose. |
 | **H6** | **Disconnect / invalidate `LOYVERSE_ACCESS_TOKEN`** (or dead-port the base URL). Create a web order. `OrdersService` still records the paid order; `enqueueCreateReceiptJob` + `OutboxWorker` retry with exponential backoff, `sync_status` stays `pending`. Restore the token; watch the worker create the receipt and set `sync_status=synced`.                                                                                                                                                                        | Web order stays in kitchen throughout; receipt created exactly once; **no order lost, none duplicated**. After `OUTBOX_MAX_ATTEMPTS` the job is `failed` and an `outbox.job.failed` alert is logged. |
-| **H7** | Time from `POST /orders` response to card in `GET /kitchen/orders` (target < 5 s). Time from POS sale to POS card (target < 15 s; `LOYVERSE_POLL_INTERVAL_MS` dominates).                                                                                                                                                                                                                                                                                                                                                | Latencies measured; targets adjusted with results.                                                                                                                                                   |
-| **H8** | Let an API-created receipt return via webhook **and** poller; fire the same webhook twice; replay a `receipt_number`. `IngestionService` dedups by `receipt_number` (UNIQUE) and ignores echoes (`source=restaurant-web` or `order` matches a web order). Assert the web order appears **once** in `GET /kitchen/orders`.                                                                                                                                                                                                | No duplicate cards; `loyverse_webhook_events` holds one row per receipt.                                                                                                                             |
+| **H7** | Time from `POST /orders` response to card in `GET /kitchen/orders` (target < 5 s). POS half REMOVED — no POS latency to measure. | Latencies measured; targets adjusted with results. |
+| **H8-web only (echo)** | ~~Let an API-created receipt return via webhook **and** poller~~ — REMOVED (webhook 404, no poller). Web-only: assert own-receipt echo never creates a duplicate card. | No duplicate cards. |
 
 ## 5. Timings / knobs (names + safe defaults)
 
@@ -113,9 +115,9 @@ Loyverse gateway error translation (401/429/5xx/timeout/network/400) + rate
 limit + `store_id`/`updated_at_min`/cursor polling, receipt builder/normalizer,
 outbox idempotent retry + backoff + no-lost-order (H6/H8 logic), ingestion dedup
 
-- echo suppression + webhook poll fallback (H8), kitchen PIN guard (both header
-  names) + board filter/ordering + state machine + recomputed totals + SSE, webhook
-  token (`?token=` / header / path) + canonical fetch + dev-only raw H3 logging,
+- echo suppression (H8-web logic), kitchen PIN guard (both header
+  names) + board filter/ordering + state machine + recomputed totals + SSE,
+  webhook 404 for removed routes (see `webhook.e2e.spec.ts`),
   and full `AppModule` DI wiring (with `NotificationsModule` out of the runtime),
   plus web `lib` unit specs (format/board/menu/kitchen).
   Human H1–H5/H7 still require the real device/account.

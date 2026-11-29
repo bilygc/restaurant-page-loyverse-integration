@@ -26,6 +26,27 @@ describe('KitchenService (flow C)', () => {
     expect(await svc.list()).toHaveLength(2);
   });
 
+  it('SPLIT-SCREEN: the board and ?state= are WEB-ONLY (POS orders excluded)', async () => {
+    const db = new InMemoryDatabase();
+    await db.insertOrder(newOrder({ kitchen_state: 'nuevo' }), [newItem()]); // web
+    await db.insertOrder(newOrder({ kitchen_state: 'listo' }), [newItem()]); // web
+    await db.insertOrder(newOrder({ origin: 'pos', kitchen_state: 'nuevo' }), [newItem()]);
+    await db.insertOrder(newOrder({ origin: 'pos', kitchen_state: 'listo' }), [newItem()]);
+    await db.insertOrder(newOrder({ origin: 'pos', kitchen_state: 'entregado' }), [newItem()]);
+    const svc = new KitchenService(db);
+
+    const board = await svc.list();
+    expect(board).toHaveLength(2);
+    expect(board.every((o) => o.origin === 'web')).toBe(true);
+
+    const listo = await svc.list('listo');
+    expect(listo).toHaveLength(1);
+    expect(listo[0].origin).toBe('web');
+
+    // An explicit ?state= must be web-only too, even for a non-board state.
+    expect(await svc.list('entregado')).toHaveLength(0);
+  });
+
   it('advances a valid transition and returns the recomputed view', async () => {
     const db = new InMemoryDatabase();
     const { order } = await db.insertOrder(newOrder({ kitchen_state: 'nuevo' }), [newItem()]);

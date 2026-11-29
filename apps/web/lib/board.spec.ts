@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { newOrderIds } from './board';
 
+/**
+ * The /cocina board is web-only (POS orders are handled in the Loyverse KDS on
+ * a separate tablet), but the chime helper is intentionally origin-agnostic:
+ * it tracks order ids only, so it behaves identically for the web-only board.
+ */
 describe('newOrderIds', () => {
   it('returns [] on the first load (previous === null) so existing orders never chime', () => {
     expect(newOrderIds(null, ['a', 'b'])).toEqual([]);
@@ -30,5 +35,10 @@ describe('newOrderIds', () => {
     const previous = new Set(['a']);
     newOrderIds(previous, ['a', 'b']);
     expect([...previous]).toEqual(['a']);
+  });
+
+  it('suppresses the first load and chimes for new web orders on a web-only board', () => {
+    expect(newOrderIds(null, ['web-1', 'web-2'])).toEqual([]);
+    expect(newOrderIds(new Set(['web-1']), ['web-1', 'web-2'])).toEqual(['web-2']);
   });
 });

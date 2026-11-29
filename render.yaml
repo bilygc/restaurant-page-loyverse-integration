@@ -17,7 +17,20 @@ services:
       - key: PORT
         value: '3000'
     # --- Set in the Render dashboard (names only, never values here) ---
-    # STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, SUPABASE_URL,
-    # SUPABASE_SERVICE_ROLE_KEY, LOYVERSE_ACCESS_TOKEN,
-    # RESEND_API_KEY, RESEND_FROM_EMAIL, PAYMENT_MODE
+    # REQUIRED at boot (no defaults; a missing/empty one fails fast with a
+    # names-only ConfigError). Same names as .env.example:
+    #   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, LOYVERSE_ACCESS_TOKEN,
+    #   LOYVERSE_STORE_ID, LOYVERSE_PAYMENT_TYPE_ID, LOYVERSE_WEBHOOK_TOKEN,
+    #   KITCHEN_PIN
+    # Also set for production:
+    #   WEB_APP_ORIGIN    (real web app origin for CORS; defaults to localhost:3001)
+    #   PAYMENT_MODE=live (REQUIRED because NODE_ENV=production is set above:
+    #     the API REFUSES TO BOOT with PAYMENT_MODE=mock in production,
+    #     plan.md §9.5. Enable "live" only once a real payment gateway is
+    #     wired; the POC has none.)
+    # NOT read at boot in the POC (Stripe/Resend are not wired, so none of
+    # these are currently required): STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET,
+    #   RESEND_API_KEY, RESEND_FROM_EMAIL.
+    # Real process.env values (this dashboard) always win over any .env file;
+    # no .env file is shipped to production.
 # A /health endpoint + healthCheckPath are added with the API feature work.

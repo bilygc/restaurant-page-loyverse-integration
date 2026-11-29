@@ -73,10 +73,13 @@ export class PaymentModeError extends DomainError {
 export class DatabaseError extends DomainError {
   readonly dbCode?: string;
   readonly cause?: unknown;
-  constructor(message: string, dbCode?: string, cause?: unknown) {
+  /** Name of the DB operation that failed (the `run()` step label). Names only. */
+  readonly step?: string;
+  constructor(message: string, dbCode?: string, cause?: unknown, step?: string) {
     super(message, 503, 'DATABASE');
     this.dbCode = dbCode;
     this.cause = cause;
+    this.step = step;
   }
   /** Postgres unique_violation — expected for dedup / idempotency, not a fault. */
   isUniqueViolation(): boolean {

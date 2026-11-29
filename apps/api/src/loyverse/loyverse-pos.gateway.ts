@@ -1,24 +1,30 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PosGatewayError } from '../common/errors';
+import type { PosErrorKind } from '../common/errors';
 import type { Clock } from '../common/clock';
 import type { AppConfig } from '../config/env';
 import { APP_CONFIG, CLOCK, LOYVERSE_HTTP } from '../common/tokens';
 import type { HttpClient } from './http-client';
-import { buildReceiptCreatePayload, normalizeReceipt } from './receipt.mapper';
-import type {
-  CreateReceiptInput,
-  ListReceiptsParams,
-  NormalizedReceipt,
-  PosGateway,
-  ReceiptRef,
-} from './pos-gateway.interface';
+import { buildReceiptCreatePayload, normalizeReceipt, toOrderRef } from './receipt.mapper';
+import type { CreateReceiptInput, PosGateway, ReceiptRef } from './pos-gateway.interface';
 import { SlidingWindowRateLimiter } from './rate-limiter';
-import type { PosErrorKind } from '../common/errors';
+import {
+  collectCatalogVariants,
+  hasInlineVariants,
+  itemIdFrom,
+  parseItemsPage,
+} from './catalog.mapper';
+import type { CatalogVariant } from './catalog.mapper';
 
 interface LoyverseCreateResponse {
   receipt_number?: string;
   number?: string;
 }
+
+/** Loyverse caps list pages at 250; bound pages/detail GETs so boot can't hang. */
+const CATALOG_PAGE_SIZE = 250;
+const MAX_CATALOG_PAGES = 20;
+const MAX_ITEM_DETAIL_FETCHES = 250;
 
 const receiptsFrom = (value: unknown): unknown[] => {
   if (Array.isArray(value)) return value;
@@ -29,24 +35,16 @@ const receiptsFrom = (value: unknown): unknown[] => {
   return [];
 };
 
-/** Loyverse list endpoints return a pagination cursor for the next page. */
-const cursorFrom = (value: unknown): string | null => {
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    const cursor = (value as Record<string, unknown>)['cursor'];
-    if (typeof cursor === 'string' && cursor.length > 0 && cursor.length <= 512) return cursor;
-  }
-  return null;
-};
-
-const DEFAULT_RECEIPT_PAGE_SIZE = 50;
-/** Bound pagination so a single poll can never blow the 300/300s rate budget. */
-const MAX_RECEIPT_PAGES = 10;
-
 /**
- * Real Loyverse adapter. All four outbound calls go through the injected
- * HttpClient and are rate-limited (300/300s). Every library/network/HTTP error
- * is translated into a typed PosGatewayError at the call site — a raw error
- * never escapes. See the boundary failure tests in loyverse-pos.gateway.spec.ts.
+ * Real Loyverse adapter — OUTBOX-ONLY for writes after the split-screen
+ * decision (2026-11-22). POS ingestion (the receipts.update webhook and receipt
+ * poller) is disabled, so the ingest-only GET methods (getReceipt / listReceipts)
+ * were removed. The two outbound receipt calls (createReceipt,
+ * findReceiptByOrder) plus the READ-ONLY catalog fetch (fetchCatalog / GET /items)
+ * go through the injected HttpClient and are rate-limited (300/300s). Every
+ * library/network/HTTP error is translated into a typed PosGatewayError at the
+ * call site — a raw error never escapes. See the boundary failure tests in
+ * loyverse-pos.gateway.spec.ts.
  */
 @Injectable()
 export class LoyversePosGateway implements PosGateway {
@@ -88,10 +86,31 @@ export class LoyversePosGateway implements PosGateway {
     }
   }
 
+  /**
+   * GET /receipts?order=<id> — reconciliation before a retry (idempotency).
+   *
+   * POST now writes the truncated ref (toOrderRef), so look that up FIRST. For
+   * backward compat with receipts written before the 20-char fix (e.g. the
+   * diag-1 / test-1 manual receipts whose `order` is the original id), fall
+   * back to ONE lookup with the unmodified orderId — but only when truncation
+   * actually changed the value, to avoid a duplicate GET. Each HTTP call goes
+   * through the injected client + shared rate limiter; every boundary error is
+   * translated into a typed PosGatewayError (a raw error never escapes).
+   */
   async findReceiptByOrder(orderId: string): Promise<ReceiptRef | null> {
+    const ref = toOrderRef(orderId);
+    const found = await this.lookupReceiptOrder(ref);
+    if (found) return found;
+    if (ref !== orderId && orderId) {
+      return this.lookupReceiptOrder(orderId);
+    }
+    return null;
+  }
+
+  private async lookupReceiptOrder(orderValue: string): Promise<ReceiptRef | null> {
     this.acquire();
     try {
-      const response = await this.http.get<unknown>('/receipts', { order: orderId });
+      const response = await this.http.get<unknown>('/receipts', { order: orderValue });
       const list = receiptsFrom(response);
       for (const entry of list) {
         try {
@@ -106,47 +125,46 @@ export class LoyversePosGateway implements PosGateway {
     }
   }
 
-  async getReceipt(receiptNumber: string): Promise<NormalizedReceipt> {
-    this.acquire();
+  /**
+   * GET /items (read-only) for the boot-time live catalog sync. Variants come
+   * inline in each list item (see the Postman collection); a bounded
+   * GET /items/{id} fallback covers a response that omitted them. Every HTTP
+   * call goes through the injected client + shared rate limiter, and ANY
+   * library/network/HTTP error is translated into a typed PosGatewayError so a
+   * raw error never escapes to the boot sync (which then falls back gracefully).
+   */
+  async fetchCatalog(): Promise<CatalogVariant[]> {
+    const rawItems: unknown[] = [];
+    let cursor: string | null = null;
     try {
-      const response = await this.http.get<unknown>(
-        `/receipts/${encodeURIComponent(receiptNumber)}`,
-      );
-      return normalizeReceipt(response);
-    } catch (err) {
-      throw this.translate('getReceipt', err);
-    }
-  }
+      for (let page = 0; page < MAX_CATALOG_PAGES; page += 1) {
+        this.acquire();
+        const params: Record<string, string | number> = { limit: CATALOG_PAGE_SIZE };
+        if (cursor) params.cursor = cursor;
+        const pageRaw = await this.http.get<unknown>('/items', params);
+        const parsed = parseItemsPage(pageRaw);
+        rawItems.push(...parsed.items);
+        cursor = parsed.cursor;
+        if (!cursor) break;
+      }
 
-  async listReceipts(params: ListReceiptsParams): Promise<NormalizedReceipt[]> {
-    const result: NormalizedReceipt[] = [];
-    let cursor = params.cursor;
-    for (let page = 0; page < MAX_RECEIPT_PAGES; page++) {
-      this.acquire();
-      const query: Record<string, string | number> = {
-        store_id: params.storeId,
-        updated_at_min: params.updatedAtMin,
-        limit: params.limit ?? DEFAULT_RECEIPT_PAGE_SIZE,
-      };
-      if (cursor) query['cursor'] = cursor;
-      let response: unknown;
-      try {
-        response = await this.http.get<unknown>('/receipts', query);
-      } catch (err) {
-        throw this.translate('listReceipts', err);
-      }
-      for (const entry of receiptsFrom(response)) {
-        try {
-          result.push(normalizeReceipt(entry));
-        } catch {
-          // partial/malformed receipt is skipped, never aborts the poll
+      const resolved: unknown[] = [];
+      let detailFetches = 0;
+      for (const raw of rawItems) {
+        if (hasInlineVariants(raw)) {
+          resolved.push(raw);
+          continue;
         }
+        const id = itemIdFrom(raw);
+        if (!id || detailFetches >= MAX_ITEM_DETAIL_FETCHES) continue;
+        detailFetches += 1;
+        this.acquire();
+        resolved.push(await this.http.get<unknown>(`/items/${encodeURIComponent(id)}`));
       }
-      const next = cursorFrom(response);
-      if (!next || next === cursor) break;
-      cursor = next;
+      return collectCatalogVariants(resolved, this.config.loyverseStoreId);
+    } catch (err) {
+      throw this.translate('fetchCatalog', err);
     }
-    return result;
   }
 
   /** Translate any thrown error into a typed, retryable PosGatewayError. */

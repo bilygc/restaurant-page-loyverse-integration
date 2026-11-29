@@ -63,6 +63,14 @@ describe('Kitchen API — canonical contract (/kitchen/orders, X-Kitchen-Pin)', 
     );
   });
 
+  it('SPLIT-SCREEN: GET /kitchen/orders is WEB-ONLY (POS orders excluded)', async () => {
+    await db.insertOrder(newOrder({ kitchen_state: 'nuevo' }), [newItem()]);
+    await db.insertOrder(newOrder({ origin: 'pos', kitchen_state: 'nuevo' }), [newItem()]);
+    const res = await pinned(request(app.getHttpServer()).get('/kitchen/orders')).expect(200);
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0].origin).toBe('web');
+  });
+
   it('GET /kitchen/orders is ordered by created_at ascending (oldest first)', async () => {
     // Inserted out of chronological order on purpose.
     await db.insertOrder(newOrder({ created_at: '2026-11-15T12:00:03.000Z' }), [newItem()]);

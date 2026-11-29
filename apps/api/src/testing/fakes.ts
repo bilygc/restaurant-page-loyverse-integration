@@ -5,20 +5,16 @@ import type {
   PaymentResult,
 } from '../payments/payment-gateway.interface';
 import type { HttpClient } from '../loyverse/http-client';
-import type {
-  CreateReceiptInput,
-  ListReceiptsParams,
-  NormalizedReceipt,
-  PosGateway,
-  ReceiptRef,
-} from '../loyverse/pos-gateway.interface';
-import type { Json, KitchenState } from '@restaurant/shared';
+import type { CreateReceiptInput, PosGateway, ReceiptRef } from '../loyverse/pos-gateway.interface';
+import type { CatalogVariant } from '../loyverse/catalog.mapper';
+import type { KitchenState } from '@restaurant/shared';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database as DbTypes } from '@restaurant/shared';
 import { DatabaseError } from '../common/errors';
 import type {
   Database,
   InsertedWebhookEvent,
+  LoyverseItemMapping,
   NewOrder,
   NewOrderItem,
   OrderItemRow,
@@ -27,6 +23,7 @@ import type {
   OrderWithItems,
   OutboxJobPatch,
   OutboxJobRow,
+  WebhookEventPayload,
   WebhookEventRow,
 } from '../database/database.port';
 
@@ -43,11 +40,38 @@ export class InMemoryDatabase implements Database {
   /** When true, every boundary call throws a typed DatabaseError. */
   failMode = false;
 
+  /**
+   * Fake rows of public.loyverse_item_mappings. Defaults mirror the synthetic
+   * UUID-shaped placeholders in supabase/seed.sql so offline tests exercise the
+   * DB-backed lookup without a live database and without real/production ids.
+   */
+  loyverseItemMappings: LoyverseItemMapping[] = [
+    { menuItemId: 'taco-pastor', loyverseVariantId: '00000000-0000-0000-0000-000000000001' },
+    { menuItemId: 'taco-asada', loyverseVariantId: '00000000-0000-0000-0000-000000000002' },
+    { menuItemId: 'refresco', loyverseVariantId: '00000000-0000-0000-0000-000000000003' },
+  ];
+
   private id(prefix: string): string {
     return `${prefix}-${++this.seq}`;
   }
   private guard(): void {
     if (this.failMode) throw new DatabaseError('simulated database failure');
+  }
+
+  async getLoyverseItemMappings(): Promise<LoyverseItemMapping[]> {
+    this.guard();
+    return this.loyverseItemMappings.map((row) => ({ ...row }));
+  }
+
+  async upsertLoyverseItemMappings(mappings: readonly LoyverseItemMapping[]): Promise<void> {
+    this.guard();
+    for (const mapping of mappings) {
+      const index = this.loyverseItemMappings.findIndex(
+        (row) => row.menuItemId === mapping.menuItemId,
+      );
+      if (index >= 0) this.loyverseItemMappings[index] = { ...mapping };
+      else this.loyverseItemMappings.push({ ...mapping });
+    }
   }
 
   async insertOrder(order: NewOrder, items: NewOrderItem[]): Promise<OrderWithItems> {
@@ -174,7 +198,7 @@ export class InMemoryDatabase implements Database {
 
   async insertWebhookEventIfAbsent(
     receiptNumber: string,
-    payload: Json,
+    payload: WebhookEventPayload,
   ): Promise<InsertedWebhookEvent> {
     this.guard();
     for (const event of this.events.values()) {
@@ -238,6 +262,7 @@ export function makeSupabaseClientMock(
     'select',
     'insert',
     'update',
+    'upsert',
     'eq',
     'in',
     'lte',
@@ -274,6 +299,8 @@ export function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     loyverseApiBaseUrl: 'https://api.loyverse.com/v1.0',
     loyverseStoreId: 'store-1',
     loyversePaymentTypeId: 'payment-type-1',
+    loyverseVariantIds: {},
+    loyverseSyncOnBoot: true,
     loyverseWebhookToken: 'unguessable-url-token',
     kitchenPin: '1234',
     outboxMaxAttempts: 8,
@@ -321,38 +348,21 @@ export class FakeHttpClient implements HttpClient {
   }
 }
 
-/** Build a canonical receipt for ingestion tests. */
-export function makeReceipt(overrides: Partial<NormalizedReceipt> = {}): NormalizedReceipt {
-  return {
-    receiptNumber: 'R-POS-1',
-    source: 'pos',
-    order: null,
-    createdAt: '2026-11-15T12:00:00.000Z',
-    lineItems: [
-      {
-        variantId: 'variant-taco-asada',
-        itemName: 'Taco de asada',
-        quantity: 2,
-        unitPriceCentavos: 4200,
-        lineNote: 'sin cebolla',
-      },
-    ],
-    totalCentavos: 8400,
-    ...overrides,
-  };
-}
-
-/** Programmable fake PosGateway for outbox / ingestion tests. */
+/**
+ * Programmable fake PosGateway for OUTBOX + boot-catalog tests (no real network).
+ * SPLIT-SCREEN (2026-11-22): POS ingestion is disabled, so only the outbox
+ * surface (createReceipt / findReceiptByOrder) and the READ-ONLY catalog fetch
+ * remain.
+ */
 export class FakePosGateway implements PosGateway {
   createResult: ReceiptRef = { receiptNumber: 'R-NEW' };
   findByOrderResult: ReceiptRef | null = null;
-  getReceiptResult: NormalizedReceipt | null = null;
-  listResult: NormalizedReceipt[] = [];
-  throwOn: { create?: unknown; find?: unknown; get?: unknown; list?: unknown } = {};
+  /** Live catalog returned by fetchCatalog (empty by default -> boot falls back). */
+  catalogResult: CatalogVariant[] = [];
+  catalogCallCount = 0;
+  throwOn: { create?: unknown; find?: unknown; catalog?: unknown } = {};
   readonly createCalls: CreateReceiptInput[] = [];
   readonly findCalls: string[] = [];
-  readonly getCalls: string[] = [];
-  readonly listCalls: ListReceiptsParams[] = [];
 
   async createReceipt(input: CreateReceiptInput): Promise<ReceiptRef> {
     if (this.throwOn.create !== undefined) throw this.throwOn.create;
@@ -364,14 +374,9 @@ export class FakePosGateway implements PosGateway {
     this.findCalls.push(orderId);
     return this.findByOrderResult;
   }
-  async getReceipt(receiptNumber: string): Promise<NormalizedReceipt> {
-    if (this.throwOn.get !== undefined) throw this.throwOn.get;
-    this.getCalls.push(receiptNumber);
-    return this.getReceiptResult ?? makeReceipt({ receiptNumber });
-  }
-  async listReceipts(params: ListReceiptsParams): Promise<NormalizedReceipt[]> {
-    if (this.throwOn.list !== undefined) throw this.throwOn.list;
-    this.listCalls.push(params);
-    return this.listResult;
+  async fetchCatalog(): Promise<CatalogVariant[]> {
+    this.catalogCallCount += 1;
+    if (this.throwOn.catalog !== undefined) throw this.throwOn.catalog;
+    return this.catalogResult;
   }
 }

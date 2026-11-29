@@ -4,7 +4,7 @@ import { RESTAURANT_WEB_SOURCE, computeTotalCentavos } from '@restaurant/shared'
 import type { Clock } from '../common/clock';
 import type { AppConfig } from '../config/env';
 import { APP_CONFIG, CLOCK, DATABASE, POS_GATEWAY } from '../common/tokens';
-import { safeErrorTag } from '../common/util';
+import { isUuid, safeErrorTag } from '../common/util';
 import type { Database, OrderWithItems, OutboxJobRow } from '../database/database.port';
 import type { CreateReceiptInput, PosGateway } from '../loyverse/pos-gateway.interface';
 import { computeBackoffMs } from './backoff';
@@ -121,15 +121,24 @@ export class OutboxWorker implements OnModuleInit, OnModuleDestroy {
         return;
       }
 
+      // Last line of defence for the "no dummy variant" invariant: ONLY a
+      // UUID-shaped variant id may reach POST /receipts. A 'variant-*' string
+      // would 400 with INVALID_VALUE_TYPE. Log names only, never the id value.
+      const variantLines = items.filter((item) => item.variant_id !== null);
+      const lineItems = variantLines
+        .filter((item) => isUuid(item.variant_id))
+        .map((item) => ({ variantId: item.variant_id as string, quantity: item.quantity }));
+      if (lineItems.length !== variantLines.length) {
+        this.logger.warn('outbox skipped non-UUID variant ids before receipt creation');
+      }
+
       const input: CreateReceiptInput = {
         storeId: this.config.loyverseStoreId,
         orderId: order.id,
         source: RESTAURANT_WEB_SOURCE,
         diningOption: order.dining_option,
         note: order.note,
-        lineItems: items
-          .filter((item) => item.variant_id !== null)
-          .map((item) => ({ variantId: item.variant_id as string, quantity: item.quantity })),
+        lineItems,
         paymentTypeId: this.config.loyversePaymentTypeId,
         totalCentavos: computeTotalCentavos(
           items.map((item) => ({

@@ -294,6 +294,7 @@ export function KitchenBoard() {
       <header className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-0.5">
           <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">{M.kitchenHeading}</h1>
+          <p className="text-xs font-semibold text-blue-800">{M.kitchenScopeNote}</p>
           <p className="text-xs text-slate-600">{M.awakeHint}</p>
           <p className={`text-xs font-medium ${wakeActive ? 'text-emerald-700' : 'text-amber-700'}`}>
             {wakeActive ? M.wakeActive : M.wakeUnsupported}

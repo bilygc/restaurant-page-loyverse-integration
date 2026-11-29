@@ -2,6 +2,7 @@
 description: Technical documentation author for READMEs, API docs, ADRs, runbooks, and guides
 mode: subagent
 model: opencode-go/muse-spark-1.3-contributor
+reasoningEffort: low
 steps: 15
 # V2 permissions (last matching rule wins): docs editable, source/config never.
 permissions:

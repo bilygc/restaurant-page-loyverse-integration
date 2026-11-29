@@ -4,7 +4,7 @@
  * These helpers only map shared enums to Spanish labels and presentation.
  */
 import { nextKitchenStates } from '@restaurant/shared';
-import type { KitchenState, OrderOrigin, SyncStatus } from '@restaurant/shared';
+import type { KitchenState, SyncStatus } from '@restaurant/shared';
 import { M } from './messages';
 
 /** The three KDS columns (plan.md §9.7). `entregado` is terminal, not a column. */
@@ -23,10 +23,6 @@ export function columnTitle(state: KitchenState): string {
   return M.columnTitles[state];
 }
 
-export function originLabel(origin: OrderOrigin): string {
-  return M.originLabels[origin];
-}
-
 export function syncLabel(status: SyncStatus): string {
   return M.syncLabels[status];
 }
@@ -40,11 +36,12 @@ export function advanceLabel(from: KitchenState): string | null {
 
 // ---- Presentation class maps (Tailwind strings; no logic) ----
 
-export function originBadgeClass(origin: OrderOrigin): string {
-  return origin === 'web'
-    ? 'bg-blue-100 text-blue-900 ring-blue-300'
-    : 'bg-amber-100 text-amber-900 ring-amber-300';
-}
+/**
+ * Static "Web" badge for the web-only board. POS orders are NOT shown here —
+ * they stay in the Loyverse KDS on their own tablet — so there is no origin
+ * branch and no amber/POS styling to maintain.
+ */
+export const webOrderBadgeClass = 'bg-blue-100 text-blue-900 ring-blue-300';
 
 export function syncBadgeClass(status: SyncStatus): string {
   switch (status) {

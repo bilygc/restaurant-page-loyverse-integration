@@ -17,6 +17,14 @@ export interface AppConfig {
   readonly loyverseApiBaseUrl: string;
   readonly loyverseStoreId: string;
   readonly loyversePaymentTypeId: string;
+  /**
+   * Optional env fallback: menu_item_id -> real Loyverse variant UUID
+   * (test-account ids only). The DB table public.loyverse_item_mappings is the
+   * preferred source; this is used when the DB has no row / is unavailable.
+   */
+  readonly loyverseVariantIds: Readonly<Record<string, string>>;
+  /** When true, boot fetches the live Loyverse catalog to build the menu. */
+  readonly loyverseSyncOnBoot: boolean;
   readonly loyverseWebhookToken: string;
   readonly kitchenPin: string;
   readonly outboxMaxAttempts: number;
@@ -45,6 +53,11 @@ const EnvSchema = z.object({
   LOYVERSE_API_BASE_URL: z.string().url().default('https://api.loyverse.com/v1.0'),
   LOYVERSE_STORE_ID: z.string().min(1),
   LOYVERSE_PAYMENT_TYPE_ID: z.string().min(1),
+  // Optional JSON object: {"taco-pastor":"<test-account-uuid>", ...}.
+  LOYVERSE_VARIANT_IDS: z.string().default('{}'),
+  // Boot-time live catalog sync. Enabled by default; set to false for an
+  // offline boot that must not attempt any Loyverse network call.
+  LOYVERSE_SYNC_ON_BOOT: z.enum(['true', 'false']).default('true'),
   LOYVERSE_WEBHOOK_TOKEN: z.string().min(1),
 
   KITCHEN_PIN: z.string().min(4),
@@ -62,6 +75,34 @@ const EnvSchema = z.object({
 });
 
 export type RawEnv = Record<string, string | undefined>;
+
+const INVALID_VARIANT_IDS =
+  'Invalid environment configuration. Check (names only): LOYVERSE_VARIANT_IDS';
+
+/**
+ * Parse the optional JSON map of menu_item_id -> Loyverse variant UUID.
+ * A blank value means "not configured" so a straight copy of .env.example (and
+ * `VAR=` env files) still boots offline. Malformed JSON / non-string values
+ * fail fast at boot naming ONLY the variable — never its value.
+ */
+function parseVariantIds(raw: string): Record<string, string> {
+  if (raw.trim() === '') return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new ConfigError(INVALID_VARIANT_IDS);
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new ConfigError(INVALID_VARIANT_IDS);
+  }
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value !== 'string') throw new ConfigError(INVALID_VARIANT_IDS);
+    result[key] = value;
+  }
+  return result;
+}
 
 /** Pure, testable boot-time validation + the mock-in-production boot guard. */
 export function parseAppConfig(env: RawEnv): AppConfig {
@@ -94,6 +135,8 @@ export function parseAppConfig(env: RawEnv): AppConfig {
     loyverseApiBaseUrl: v.LOYVERSE_API_BASE_URL,
     loyverseStoreId: v.LOYVERSE_STORE_ID,
     loyversePaymentTypeId: v.LOYVERSE_PAYMENT_TYPE_ID,
+    loyverseVariantIds: parseVariantIds(v.LOYVERSE_VARIANT_IDS),
+    loyverseSyncOnBoot: v.LOYVERSE_SYNC_ON_BOOT === 'true',
     loyverseWebhookToken: v.LOYVERSE_WEBHOOK_TOKEN,
     kitchenPin: v.KITCHEN_PIN,
     outboxMaxAttempts: v.OUTBOX_MAX_ATTEMPTS,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  centavosToDecimalNumber,
   centavosToDecimalString,
   computeTotalCentavos,
   decimalToCentavos,
@@ -88,6 +89,29 @@ describe('money: integer centavos only', () => {
       for (const c of [0, 1, 99, 100, 12345, 999999]) {
         expect(decimalToCentavos(centavosToDecimalString(c))).toBe(c);
       }
+    });
+  });
+
+  describe('centavosToDecimalNumber (external numeric MXN, single rounding source)', () => {
+    it('returns a number with at most two decimals (Loyverse money_amount)', () => {
+      expect(centavosToDecimalNumber(15000)).toBe(150);
+      expect(centavosToDecimalNumber(9550)).toBe(95.5);
+      expect(centavosToDecimalNumber(1)).toBe(0.01);
+      expect(centavosToDecimalNumber(0)).toBe(0);
+      expect(centavosToDecimalNumber(-350)).toBe(-3.5);
+      for (const c of [15000, 9550, 1, 0]) {
+        expect(typeof centavosToDecimalNumber(c)).toBe('number');
+      }
+    });
+    it('reuses the string rounding helper (no float arithmetic on centavos)', () => {
+      for (const c of [0, 1, 99, 100, 12345, 999999]) {
+        expect(centavosToDecimalNumber(c)).toBe(Number(centavosToDecimalString(c)));
+        expect(decimalToCentavos(centavosToDecimalNumber(c))).toBe(c);
+      }
+    });
+    it('rejects non-integer centavos instead of silently rounding', () => {
+      expect(() => centavosToDecimalNumber(1.5)).toThrow();
+      expect(() => centavosToDecimalNumber(NaN)).toThrow();
     });
   });
 });

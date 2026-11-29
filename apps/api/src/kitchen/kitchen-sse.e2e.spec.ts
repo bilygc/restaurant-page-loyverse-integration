@@ -96,4 +96,15 @@ describe('Kitchen SSE stream (/kitchen/stream)', () => {
     expect(frame).toContain('kitchen_state');
     expect(frame).toContain('nuevo');
   });
+
+  it('SPLIT-SCREEN: the SSE feed is WEB-ONLY (POS order is not streamed)', async () => {
+    await db.insertOrder(newOrder({ kitchen_state: 'nuevo' }), [newItem()]);
+    await db.insertOrder(newOrder({ origin: 'pos', kitchen_state: 'nuevo' }), [
+      newItem({ item_name: 'POS-ONLY-ITEM' }),
+    ]);
+    const frame = await readFirstFrame({ 'x-kitchen-pin': makeConfig().kitchenPin });
+    expect(frame).toContain('data:');
+    expect(frame).toContain('nuevo'); // the web order is still streamed
+    expect(frame).not.toContain('POS-ONLY-ITEM'); // the POS order is not
+  });
 });

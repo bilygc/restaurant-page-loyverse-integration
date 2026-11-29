@@ -23,14 +23,14 @@ curl http://localhost:3000/health    # -> { "status": "ok" }
 
 Before H1: **REPLACE** the 3 placeholder variant UUIDs in `supabase/seed.sql` with real variant ids from the Loyverse **test account** (dev uses a static pricelist; the DB mapping is for the tester + future use). `supabase db reset` is destructive to **local data only**.
 
-## 3. Webhook (needs a public URL)
+## 3. Webhook — REMOVED / DISABLED per split-screen (2026-11-22)
 
-Loyverse webhooks require HTTPS: use a Render test service or a temporary tunnel, then register `POST <public>/loyverse/webhooks/receipts?token=<LOYVERSE_WEBHOOK_TOKEN>` (or `X-Webhook-Token` header). Raw bodies log with `POC_EVIDENCE` **only** in `NODE_ENV=development` — attach the H3 excerpt as evidence; remove before go-live.
+The receipts webhook controller was removed: `POST /loyverse/webhooks/receipts` (and the `/loyverse/webhook` aliases) return **404** (proven by `apps/api/src/loyverse/webhook.e2e.spec.ts`). Do **not** register a public webhook URL. Split-screen: `/cocina` is web-only; POS stays in the Loyverse KDS on its own screen. H3/H4/H8-POS are out of scope.
 
 ## 4. Flows to exercise
 
 - **A (web):** `POST /orders` with cart → mock charge → card appears on `/cocina` with origin `web`; receipt created in back office (H1).
-- **B (POS):** ring a sale in the POS → card with origin `pos` via webhook and/or poller; note path + latency (H3).
+- **B (POS) — REMOVED (2026-11-22):** do not run. POS ingestion removed (webhook 404); POS stays in Loyverse KDS.
 - **C (kitchen):** advance `nuevo → en_preparacion → listo → entregado` from the tablet (H4/H5 check: modifiers, notes, dining option, timestamps all visible?).
 - **D (Loyverse down):** invalidate the token → web order still lands in kitchen → restore → receipt created exactly once (H6/H8).
 
@@ -50,10 +50,10 @@ Full hooks per hypothesis: `docs/POC_TEST_HOOKS.md`. Record PASS/FAIL + evidence
 |---------|-------|-----|
 | Web order missing from kitchen | API up? `sync_status` in DB; order row exists? (H6: order must persist even if Loyverse fails) | dev |
 | Receipt not in back office | Outbox job status; `OUTBOX_MAX_ATTEMPTS` backoff; token valid? `store_id`/`payment_type_id` correct? | dev |
-| POS sale never arrives | Webhook registered with right token? Poller tick (`LOYVERSE_POLL_INTERVAL_MS`)? Note H4 limitation (only-at-charge) | dev + human |
-| Duplicates on board | `loyverse_webhook_events.receipt_number` UNIQUE violated? Echo suppression (`source=restaurant-web`) working? | dev |
+| POS sale never arrives — REMOVED | POS ingestion removed (webhook 404, H3/H4 out of scope). POS stays in Loyverse KDS; do not debug webhook/poller | — |
+| Duplicates on board — REMOVED | Webhook ingestion removed; no `loyverse_webhook_events` path to check | — |
 | No chime on tablet | Audio requires the PIN-submit gesture; iOS silent switch; retry tap | staff/dev |
-| Token suspected leaked | Rotate `LOYVERSE_WEBHOOK_TOKEN` + `KITCHEN_PIN` in env, restart API, re-register webhook URL | dev |
+| Token suspected leaked | Rotate `KITCHEN_PIN` in env, restart API (`LOYVERSE_WEBHOOK_TOKEN` is legacy — webhook removed, do not re-register any URL) | dev |
 | Supabase backup restore | Pro project: dashboard → Backups → point-in-time restore (daily backups, 7-day retention); local: `supabase db reset` re-seeds | dev |
 
 ## Appendix — corrected RLS-lockdown note for `dba`

@@ -1,19 +1,38 @@
 import type { INestApplication } from '@nestjs/common';
-import { APP_FILTER } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { RESTAURANT_WEB_SOURCE } from '@restaurant/shared';
-import { AllExceptionsFilter } from '../common/all-exceptions.filter';
-import { FakeClock } from '../common/clock';
-import { APP_CONFIG, CLOCK, DATABASE, POS_GATEWAY } from '../common/tokens';
-import { FakePosGateway, InMemoryDatabase, makeConfig, makeReceipt } from '../testing/fakes';
-import { IngestionService } from './ingestion.service';
-import { LoyverseWebhookController } from './loyverse.controller';
+import { AppModule } from '../app.module';
+import {
+  APP_CONFIG,
+  DATABASE,
+  LOYVERSE_HTTP,
+  PAYMENT_GATEWAY,
+  POS_GATEWAY,
+  SUPABASE_CLIENT,
+  X_WEBHOOK_TOKEN_HEADER,
+} from '../common/tokens';
+import { OutboxWorker } from '../outbox/outbox.worker';
+import {
+  FakeHttpClient,
+  FakePaymentGateway,
+  FakePosGateway,
+  InMemoryDatabase,
+  makeConfig,
+  newItem,
+  newOrder,
+} from '../testing/fakes';
 
-const TOKEN = 'unguessable-url-token';
-
-describe('Loyverse receipts.update webhook (e2e: unguessable URL token)', () => {
+/**
+ * SPLIT-SCREEN decision (2026-11-22): POS ingestion is DISABLED. There is no
+ * receipts.update webhook controller and no receipt poller, so a POS receipt
+ * can never become one of our orders. This builds the FULL AppModule (every
+ * external boundary faked) and proves the webhook routes are not registered,
+ * no POS row is written, and the outbox (web -> Loyverse receipt) is still
+ * wired. The former controller-level token/echo tests were removed together
+ * with the disabled endpoint.
+ */
+describe('POS ingestion is DISABLED (split-screen: /cocina is web-only)', () => {
   let app: INestApplication;
   let db: InMemoryDatabase;
   let pos: FakePosGateway;
@@ -21,17 +40,20 @@ describe('Loyverse receipts.update webhook (e2e: unguessable URL token)', () => 
   beforeEach(async () => {
     db = new InMemoryDatabase();
     pos = new FakePosGateway();
-    const moduleRef = await Test.createTestingModule({
-      controllers: [LoyverseWebhookController],
-      providers: [
-        IngestionService,
-        { provide: DATABASE, useValue: db },
-        { provide: POS_GATEWAY, useValue: pos },
-        { provide: CLOCK, useValue: new FakeClock(Date.parse('2026-11-15T12:00:00.000Z')) },
-        { provide: APP_CONFIG, useValue: makeConfig({ loyverseWebhookToken: TOKEN }) },
-        { provide: APP_FILTER, useClass: AllExceptionsFilter },
-      ],
-    }).compile();
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(APP_CONFIG)
+      .useValue(makeConfig())
+      .overrideProvider(DATABASE)
+      .useValue(db)
+      .overrideProvider(SUPABASE_CLIENT)
+      .useValue({})
+      .overrideProvider(LOYVERSE_HTTP)
+      .useValue(new FakeHttpClient())
+      .overrideProvider(POS_GATEWAY)
+      .useValue(pos)
+      .overrideProvider(PAYMENT_GATEWAY)
+      .useValue(new FakePaymentGateway())
+      .compile();
     app = moduleRef.createNestApplication();
     await app.init();
   });
@@ -40,64 +62,37 @@ describe('Loyverse receipts.update webhook (e2e: unguessable URL token)', () => 
     await app.close();
   });
 
-  it('hides the endpoint behind the unguessable URL token (404 on mismatch)', async () => {
+  const webhookRoutes = [
+    '/loyverse/webhooks/receipts',
+    '/loyverse/webhooks/receipts/some-token',
+    '/loyverse/webhook',
+    '/loyverse/webhook/some-token',
+  ];
+
+  it.each(webhookRoutes)('does not register POST %s (404), even with a token', async (path) => {
+    const res = await request(app.getHttpServer())
+      .post(path)
+      .set(X_WEBHOOK_TOKEN_HEADER, 'unguessable-url-token')
+      .send({ receipt_number: 'R-POS-1' })
+      .expect(404);
+    expect(JSON.stringify(res.body)).not.toContain('received');
+  });
+
+  it('writes NO POS order and makes NO receipt fetch on a webhook hit', async () => {
     await request(app.getHttpServer())
-      .post('/loyverse/webhook/wrong-token')
-      .send({ receipt_number: 'R-1' })
+      .post('/loyverse/webhooks/receipts?token=unguessable-url-token')
+      .send({ receipt_number: 'R-POS-1' })
       .expect(404);
     expect(db.orders.size).toBe(0);
-    expect(pos.getCalls).toHaveLength(0);
+    expect(pos.createCalls).toHaveLength(0);
+    expect(pos.findCalls).toHaveLength(0);
   });
 
-  it('accepts the ADR-specified ?token= query param and fetches canonical receipt', async () => {
-    pos.getReceiptResult = makeReceipt({ receiptNumber: 'R-1' });
-    const res = await request(app.getHttpServer())
-      .post(`/loyverse/webhook?token=${TOKEN}`)
-      .send({ receipt_number: 'R-1' })
-      .expect(200);
-    expect(res.body).toEqual({ received: true });
-    expect(pos.getCalls).toEqual(['R-1']);
-    expect(db.orders.size).toBe(1);
-    expect([...db.orders.values()][0].origin).toBe('pos');
-  });
-
-  it('also accepts a path token form (flexibility)', async () => {
-    pos.getReceiptResult = makeReceipt({ receiptNumber: 'R-2' });
-    await request(app.getHttpServer())
-      .post(`/loyverse/webhook/${TOKEN}`)
-      .send({ receipt_number: 'R-2' })
-      .expect(200);
-    expect(db.orders.size).toBe(1);
-  });
-
-  it('ignores our own echo (source=restaurant-web) — H8, no duplicate', async () => {
-    pos.getReceiptResult = makeReceipt({
-      receiptNumber: 'R-1',
-      source: RESTAURANT_WEB_SOURCE,
-    });
-    await request(app.getHttpServer())
-      .post(`/loyverse/webhook/${TOKEN}`)
-      .send({ receipt_number: 'R-1' })
-      .expect(200);
-    expect(db.orders.size).toBe(0);
-  });
-
-  it('tolerates a malformed / partial body without failing', async () => {
-    await request(app.getHttpServer())
-      .post(`/loyverse/webhook/${TOKEN}`)
-      .send({ nonsense: true })
-      .expect(200);
-    expect(pos.getCalls).toHaveLength(0);
-    expect(db.orders.size).toBe(0);
-  });
-
-  it('does not leak raw errors when the canonical fetch fails', async () => {
-    pos.throwOn.get = new Error('ECONNREFUSED api.loyverse.com');
-    const res = await request(app.getHttpServer())
-      .post(`/loyverse/webhook/${TOKEN}`)
-      .send({ receipt_number: 'R-1' })
-      .expect(200);
-    expect(JSON.stringify(res.body)).not.toContain('ECONNREFUSED');
-    expect(db.orders.size).toBe(0);
+  it('still wires the outbox (POS_GATEWAY + OutboxWorker) for web orders', async () => {
+    expect(app.get(POS_GATEWAY)).toBe(pos);
+    expect(app.get(OutboxWorker)).toBeDefined();
+    // Web orders (the only origin on the board) still reach the DB and outbox.
+    const { order } = await db.insertOrder(newOrder(), [newItem()]);
+    expect(order.origin).toBe('web');
   });
 });

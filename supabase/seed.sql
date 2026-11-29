@@ -14,13 +14,19 @@
 -- Test receipts affect reports / inventory in that account: clean up after the
 -- H1–H8 run by VOIDING / REFUNDING them (see ADR 0001 + report).
 --
--- NOTE (dev handoff): the current POC API uses a STATIC pricelist
--- (apps/api/src/menu/menu-pricelist.ts) with string ids such as
--- 'variant-taco-pastor'. It does NOT read `loyverse_item_mappings` yet. These
--- rows exist for the human tester and for the future DB-backed mapping. The
--- `menu_item_id` keys deliberately match that static pricelist so the two line
--- up when the mapping becomes DB-backed. `reference_variant_id` is the second
--- id carried by the mapping (oracle spec); it is not consumed by the POC API.
+-- NOTE (dev handoff — updated by dba after dev's DB-backed resolver):
+-- The API no longer uses a static-only pricelist. The BOOT-TIME resolver
+-- resolveMenuVariantIds() in apps/api/src/menu/menu-pricelist.ts READS this
+-- table via Database.getLoyverseItemMappings() (supabase.database.ts) and
+-- PREFERS it over the env LOYVERSE_VARIANT_IDS fallback / in-code UUID-shaped
+-- placeholders. So this table is LIVE and must hold REAL Loyverse variant ids.
+-- >>> STALE: the 3 INSERT rows below are all-zeros PLACEHOLDER UUIDs. isUuid()
+-- >>> accepts them, so the resolver would send fake variant ids to POST
+-- >>> /receipts; `supabase db reset` also re-seeds them. REMOVE them (or gate
+-- >>> on a dev-only flag) so boot-sync can repopulate real Loyverse variant ids.
+-- >>> NEVER put production ids in this file (see header above).
+-- `reference_variant_id` is the second id carried by the mapping (oracle spec);
+-- it is not consumed by the API.
 --
 -- We deliberately DO NOT seed orders / order_items / outbox_jobs: inserting a
 -- web `orders` row would enqueue a create_receipt job and generate a REAL test

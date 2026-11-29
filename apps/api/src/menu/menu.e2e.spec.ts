@@ -18,7 +18,10 @@ describe('GET /menu (e2e: server-owned price catalog)', () => {
       controllers: [MenuController],
       providers: [
         MenuService,
-        { provide: MENU_PRICELIST, useClass: StaticMenuPricelist },
+        // Built by the real MenuModule factory at boot (covered by
+        // app.module.spec.ts); here a plain value keeps the controller test
+        // independent of the DB/env variant-id lookup.
+        { provide: MENU_PRICELIST, useValue: new StaticMenuPricelist() },
         { provide: APP_FILTER, useClass: AllExceptionsFilter },
       ],
     }).compile();

@@ -2,6 +2,7 @@
 description: Intelligent router that analyzes user requests and delegates to specialized subagents
 mode: primary
 model: opencode-go/muse-spark-1.3-contributor
+reasoningEffort: high
 steps: 20
 # V2 permissions (last matching rule wins). Denies first, allows last:
 # delegation and Linear MCP intake are the only capabilities this agent has.

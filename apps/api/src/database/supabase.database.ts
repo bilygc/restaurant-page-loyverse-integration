@@ -1,7 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Database as DbTypes, Json } from '@restaurant/shared';
-import { DatabaseError } from '../common/errors';
+import type { Database as DbTypes } from '@restaurant/shared';
+import { DatabaseError, ValidationError } from '../common/errors';
+import { isUuid } from '../common/util';
 import { SUPABASE_CLIENT } from '../common/tokens';
 import type {
   Database,
@@ -13,14 +14,30 @@ import type {
   OrderRow,
   OrderWithItems,
   OutboxJobPatch,
+  LoyverseItemMapping,
   OutboxJobRow,
+  WebhookEventPayload,
   WebhookEventRow,
 } from './database.port';
-import type { KitchenState } from '@restaurant/shared';
+import type { KitchenState, Tables } from '@restaurant/shared';
 
 interface PostgrestLike<T> {
   data: T | null;
   error: { code?: string } | null;
+}
+
+/**
+ * Postgres `uuid` columns (orders.id, order_items.order_id, outbox_jobs.id /
+ * order_id, loyverse_webhook_events.id) raise 22P02 invalid_text_representation
+ * when compared against a non-UUID string. Reject such ids at the adapter
+ * boundary so an untrusted / foreign reference becomes a typed ValidationError
+ * instead of a raw DatabaseError that looks like a DB outage. The message names
+ * only the step, never the id value.
+ */
+function assertUuidId(id: string, step: string): void {
+  if (!isUuid(id)) {
+    throw new ValidationError(`${step}: id is not a valid UUID`);
+  }
 }
 
 /**
@@ -42,20 +59,61 @@ export class SupabaseDatabase implements Database {
     try {
       result = await op();
     } catch (cause) {
-      throw new DatabaseError(`${label} failed`, undefined, cause);
+      // Connection/fetch failure: no dbCode, preserve the thrown cause + step.
+      throw new DatabaseError(`${label} failed`, undefined, cause, label);
     }
     if (result.error) {
-      throw new DatabaseError(`${label} failed`, result.error.code);
+      // PostgREST/Postgres error: preserve the code (401/42501/PGRST205/...) + step.
+      throw new DatabaseError(`${label} failed`, result.error.code, undefined, label);
     }
     if (result.data === null || result.data === undefined) {
-      throw new DatabaseError(`${label} returned no data`);
+      throw new DatabaseError(`${label} returned no data`, undefined, undefined, label);
     }
     return result.data;
   }
 
   private first<T>(rows: T[], label: string): T {
-    if (!rows[0]) throw new DatabaseError(`${label} returned no rows`);
+    if (!rows[0]) throw new DatabaseError(`${label} returned no rows`, undefined, undefined, label);
     return rows[0];
+  }
+
+  /**
+   * Read the menu -> real Loyverse variant UUID lookup. `run` translates every
+   * connection / PostgREST / schema-drift failure into a typed DatabaseError,
+   * so the boot-time menu resolver can safely fall back to env/placeholders.
+   * Prices are NOT read here — the server-owned catalog owns those.
+   */
+  async getLoyverseItemMappings(): Promise<LoyverseItemMapping[]> {
+    const rows = await this.run<Tables<'loyverse_item_mappings'>[]>('getLoyverseItemMappings', () =>
+      this.client.from('loyverse_item_mappings').select('*'),
+    );
+    return rows.map((row) => ({
+      menuItemId: row.menu_item_id,
+      loyverseVariantId: row.loyverse_variant_id,
+    }));
+  }
+
+  /**
+   * Upsert the boot-time live catalog mapping by the UNIQUE menu_item_id.
+   * reference_variant_id is NOT NULL in the migration (and unused by the API),
+   * so we mirror the resolved variant id into it. Only UUID-shaped ids are
+   * written (the live catalog mapper already filtered them). `run` translates
+   * every connection / PostgREST / schema-drift failure into a typed
+   * DatabaseError, so the boot sync can keep its already-built live pricelist.
+   */
+  async upsertLoyverseItemMappings(mappings: readonly LoyverseItemMapping[]): Promise<void> {
+    if (mappings.length === 0) return;
+    const rows = mappings.map((mapping) => ({
+      menu_item_id: mapping.menuItemId,
+      loyverse_variant_id: mapping.loyverseVariantId,
+      reference_variant_id: mapping.loyverseVariantId,
+    }));
+    await this.run<Tables<'loyverse_item_mappings'>[]>('upsertLoyverseItemMappings', () =>
+      this.client
+        .from('loyverse_item_mappings')
+        .upsert(rows, { onConflict: 'menu_item_id' })
+        .select('*'),
+    );
   }
 
   async insertOrder(order: NewOrder, items: NewOrderItem[]): Promise<OrderWithItems> {
@@ -73,6 +131,9 @@ export class SupabaseDatabase implements Database {
   }
 
   async getOrderById(id: string): Promise<OrderRow | null> {
+    // A non-UUID cannot match the uuid PK: reads return "not found" without a
+    // query, so no 22P02 DatabaseError and no WARN upstream.
+    if (!isUuid(id)) return null;
     const rows = await this.run<OrderRow[]>('getOrderById', () =>
       this.client.from('orders').select('*').eq('id', id).limit(1),
     );
@@ -80,6 +141,7 @@ export class SupabaseDatabase implements Database {
   }
 
   async getOrderWithItems(id: string): Promise<OrderWithItems | null> {
+    if (!isUuid(id)) return null;
     const rows = await this.run<OrderRow[]>('getOrderWithItems:order', () =>
       this.client.from('orders').select('*').eq('id', id).limit(1),
     );
@@ -123,6 +185,7 @@ export class SupabaseDatabase implements Database {
   }
 
   async updateOrder(id: string, patch: OrderPatch): Promise<OrderRow> {
+    assertUuidId(id, 'updateOrder');
     const rows = await this.run<OrderRow[]>('updateOrder', () =>
       this.client.from('orders').update(patch).eq('id', id).select('*'),
     );
@@ -130,6 +193,7 @@ export class SupabaseDatabase implements Database {
   }
 
   async enqueueCreateReceiptJob(orderId: string, now: Date): Promise<OutboxJobRow> {
+    assertUuidId(orderId, 'enqueueCreateReceiptJob');
     const existing = await this.run<OutboxJobRow[]>('findOutboxJob', () =>
       this.client
         .from('outbox_jobs')
@@ -182,6 +246,7 @@ export class SupabaseDatabase implements Database {
   }
 
   async updateOutboxJob(id: string, patch: OutboxJobPatch): Promise<OutboxJobRow> {
+    assertUuidId(id, 'updateOutboxJob');
     const rows = await this.run<OutboxJobRow[]>('updateOutboxJob', () =>
       this.client.from('outbox_jobs').update(patch).eq('id', id).select('*'),
     );
@@ -190,8 +255,19 @@ export class SupabaseDatabase implements Database {
 
   async insertWebhookEventIfAbsent(
     receiptNumber: string,
-    payload: Json,
+    payload: WebhookEventPayload,
   ): Promise<InsertedWebhookEvent> {
+    // The jsonb column is NOT NULL. Types are erased at runtime, so reject a
+    // nullish payload here with a typed error rather than letting Postgres
+    // raise a not-null violation (which would look like a DB outage).
+    if (payload === null || payload === undefined) {
+      throw new DatabaseError(
+        'insertWebhookEvent: payload must not be null',
+        undefined,
+        undefined,
+        'insertWebhookEvent',
+      );
+    }
     try {
       const inserted = await this.run<WebhookEventRow[]>('insertWebhookEvent', () =>
         this.client
@@ -217,6 +293,7 @@ export class SupabaseDatabase implements Database {
   }
 
   async markWebhookEventProcessed(id: string): Promise<void> {
+    assertUuidId(id, 'markWebhookEventProcessed');
     await this.run<WebhookEventRow[]>('markWebhookEventProcessed', () =>
       this.client
         .from('loyverse_webhook_events')

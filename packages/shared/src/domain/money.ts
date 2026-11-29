@@ -79,3 +79,14 @@ export function centavosToDecimalString(centavos: number): string {
   const frac = String(abs % 100).padStart(2, '0');
   return `${sign}${whole}.${frac}`;
 }
+
+/**
+ * Convert integer centavos to the NUMERIC MXN decimal Loyverse expects for a
+ * receipt's `money_amount` (a JSON number, not a string). Delegates to
+ * centavosToDecimalString so rounding stays in this single helper — we never
+ * do `centavos / 100` float arithmetic; Number() only re-parses the already
+ * rounded 2-decimal string at the external boundary.
+ */
+export function centavosToDecimalNumber(centavos: number): number {
+  return Number(centavosToDecimalString(centavos));
+}

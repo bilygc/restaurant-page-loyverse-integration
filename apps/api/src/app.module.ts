@@ -3,7 +3,6 @@ import { AppConfigModule } from './config/config.module';
 import { CommonModule } from './common/common.module';
 import { DatabaseModule } from './database/database.module';
 import { KitchenModule } from './kitchen/kitchen.module';
-import { LoyverseModule } from './loyverse/loyverse.module';
 import { MenuModule } from './menu/menu.module';
 import { OrdersModule } from './orders/orders.module';
 import { OutboxModule } from './outbox/outbox.module';
@@ -21,7 +20,11 @@ import { PaymentsModule } from './payments/payments.module';
     DatabaseModule,
     PaymentsModule,
     MenuModule,
-    LoyverseModule,
+    // SPLIT-SCREEN (2026-11-22): POS ingestion is disabled. LoyverseModule is
+    // now outbox-only (POS_GATEWAY / LOYVERSE_HTTP) and is imported by
+    // OutboxModule below AND by MenuModule (read-only boot-time catalog sync),
+    // so it is intentionally NOT wired as a top-level ingest module here (no
+    // webhook controller, no receipt poller).
     OutboxModule,
     OrdersModule,
     KitchenModule,

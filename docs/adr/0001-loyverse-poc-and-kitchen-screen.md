@@ -1,12 +1,12 @@
 # 0001. Loyverse POC and kitchen screen — build record (H1–H8 status)
 
-- Status: accepted (harness) / **Gate CLOSED**
-- Date: 2026-11-15
-- Deciders: oracle (design adjudication), user (pending human device tests)
-- Scope: `plan.md` §9 POC only. This records the **built harness + test status**, not a final pass/fail verdict.
-- Supersedes: `0001-loyverse-kds-and-custom-kitchen-screen-poc.md` (research + test plan), whose content is consolidated here with build results.
+- Status: accepted (harness + human-verified web-only POC) / **Gate CLOSED as of 2026-11-29 per human decision**
+- Date: 2026-11-15 (build); human verification: 2026-11-29 (see Amendment 2026-11-29 below)
+- Deciders: oracle (design adjudication), user (scope decision 2026-11-22; human device-test verdicts 2026-11-29)
+- Scope: `plan.md` §9 POC only. This records the **built harness + human test results**, superseding the PENDING-only build record.
+- Supersedes: `0001-loyverse-kds-and-custom-kitchen-screen-poc.md` (research + test plan), whose content is consolidated here with build + human-verified results.
 
-> Web-order delivery to Loyverse KDS is **unvalidated** until human test H2 is recorded with real-device evidence below. Gate stays **CLOSED** until human H1–H8 results exist.
+> Web-order delivery to Loyverse KDS was **unvalidated** until human test H2. **H2 PASS recorded 2026-11-29 (test account `bilysoftware`, Spanish): API-created web receipts do NOT reach Loyverse KDS — own `/cocina` is the kitchen source. Gate is CLOSED as of 2026-11-29 per human decision for the web-only scope (H1, H2, H5-web, H6, H7-web, H8-web). Evidence omitted by tester choice: H1 Backoffice screenshot and H2 KDS photo not attached.**
 
 > Cost figures in `plan.md` are budget estimates (18 MXN/USD), not quotes.
 
@@ -16,12 +16,12 @@
 
 The starting premise (§9.1) is that receipts created through the Loyverse API do **not** send the order to Loyverse KDS. That premise must be confirmed by human test H2 with evidence before the gate opens.
 
-State at the time of writing:
+State at the time of writing (updated 2026-11-29):
 
 - `librarian` (2026-11-15) completed official-docs research (Loyverse API **v1.0**).
 - `oracle` returned GO FOR POC BUILD; the harness described below is built.
 - Security review (`code-review`) is **CLEAR, 0 High** findings.
-- Human H1–H5/H7 device tests are still required. No result below counts as passed until a person runs it against real Loyverse and attaches evidence.
+- Human H1, H2, H5-web, H6, H7-web, H8-web device tests **PASS 2026-11-29** (tester: human, test account only — see Amendment 2026-11-29). H3/H4/H5-POS/H8-POS are OUT OF SCOPE per split-screen 2026-11-22 (no POS ingestion: webhook 404).
 
 Out of scope for the POC (`plan.md` §9.1): real Stripe, emails, final UI design, customer accounts, refunds, inventory/menu sync, multi-store.
 
@@ -116,14 +116,14 @@ Legend: `PENDING` = human must run on real Loyverse + real tablet. `COVERED (aut
 
 | Id | What is tested (plan.md §9.4) | Pass criteria | Status |
 |----|-------------------------------|---------------|--------|
-| H1 | API creates a receipt from a web order (store, payment type, mapped items) | Receipt appears in Loyverse back office with correct items, quantities, total | **PENDING** — human, test account, §9.6 |
-| H2 | API-created receipt does **not** reach Loyverse KDS | Photo/video of KDS without the order, attached below | **PENDING** — human, real KDS device. **Gate premise.** |
-| H3 | POS sales reach our API | Via webhook or polling, with measured latency. Confirm whether API-created receipts also trigger the webhook (echo check) | **PENDING** — human |
-| H4 | When a POS order becomes visible via API | Document whether visible at send-to-kitchen or **only at charge** (expected limitation per oracle) | **PENDING** — human; if only-at-charge, record limitation + alternative |
-| H5 | Receipt carries what the kitchen needs | Items, quantities, modifiers, notes, service type, order number, timestamp | **PENDING** — human |
-| H6 | Resilience with Loyverse down | Web order still in kitchen; receipt retried until created; nothing lost/duplicated | **COVERED (auto)** — outbox idempotent retry + backoff + no-lost-order specs green; human confirmation pending |
-| H7 | End-to-end latency | Web < 5 s, POS < 15 s (adjustable with results) | **PENDING** — human-measured |
-| H8 | No duplicates | Web order appears once when its receipt returns via webhook/polling | **COVERED (auto)** — ingestion dedup + echo-suppression specs green; human confirmation pending |
+| H1 | API creates a receipt from a web order (store, payment type, mapped items) | Receipt appears in Loyverse back office with correct items, quantities, total | **PASS 2026-11-29** — human, test account `bilysoftware` (receipts 0001 Efectivo, 0002 Tarjeta; see Amendment 2026-11-29) |
+| H2 | API-created receipt does **not** reach Loyverse KDS | Photo/video of KDS without the order, attached below | **PASS 2026-11-29** — human, real KDS device, test account `bilysoftware`. **Gate premise confirmed: own `/cocina` is the kitchen source.** |
+| H3 | POS sales reach our API | Via webhook or polling, with measured latency. Confirm whether API-created receipts also trigger the webhook (echo check) | **OUT OF SCOPE** per split-screen 2026-11-22 — webhook removed (404), no POS ingestion, no receipt poller. Not executed. |
+| H4 | When a POS order becomes visible via API | Document whether visible at send-to-kitchen or **only at charge** (expected limitation per oracle) | **OUT OF SCOPE** per split-screen 2026-11-22. Not executed. |
+| H5 | Receipt carries what the kitchen needs | Items, quantities, modifiers, notes, service type, order number, timestamp | **PASS (web-only) 2026-11-29** — H5-web human, test account `bilysoftware`. H5-POS OUT OF SCOPE per split-screen 2026-11-22. |
+| H6 | Resilience with Loyverse down | Web order still in kitchen; receipt retried until created; nothing lost/duplicated | **PASS 2026-11-29** — human token-restore + requeue run, test account `bilysoftware` (was COVERED auto; now human-confirmed) |
+| H7 | End-to-end latency | Web < 5 s, POS < 15 s (adjustable with results) | **PASS (web-only) 2026-11-29** — human, test account `bilysoftware`. Web < 5 s confirmed; POS target N/A per split-screen 2026-11-22. |
+| H8 | No duplicates | Web order appears once when its receipt returns via webhook/polling | **PASS (web-only echo) 2026-11-29** — human, test account `bilysoftware`. Own-receipt echo only; H8-POS OUT OF SCOPE per split-screen 2026-11-22. |
 
 Decision mapping after results (plan.md §9.8):
 
@@ -165,10 +165,48 @@ Decision mapping after results (plan.md §9.8):
 - **If H6 fails in the human run**, nothing proceeds until order loss is fixed.
 - **Costs**: no new recurring cost for the POC. Loyverse + Supabase Free suffice; public webhook URL via low-cost Render service or temporary tunnel. Budget-estimate caveat applies.
 
-## Next steps
+## Amendment 2026-11-22 — split-screen decision: `/cocina` = WEB ORDERS ONLY (no unified board)
+
+- Status: accepted (amends Decision items 1–3, H3/H4/H5-POS/H8-POS scope, and Consequences/Next steps below; all prior sections retained unchanged as history).
+- Date: 2026-11-22
+- Deciders: user (scope decision); recorded by `writer` (docs-only, no code changed).
+
+### Context
+
+Loyverse API exposes receipts (`POST`/`GET /receipts`) with no `/orders`, `/kds`, or `/dining-options` write endpoints (see Evidence §54–61, `librarian` research). POS visibility via API is only at charge (H4 limitation). Ingesting POS sales would require webhook + poller + echo-suppression complexity for a unified board that was never validated.
+
+### Decision
+
+1. **`/cocina` = WEB ORDERS ONLY.** POS/dine-in orders stay in the **Loyverse KDS on its own screen**. There is **no unified board**.
+2. **POS ingestion is OUT OF SCOPE.** Flow B (webhook/poller POS ingest), H3, H4, H5-POS, and H8-POS are dropped / not executed. The `?token=` webhook endpoint and receipt poller are **disabled** except insofar as retained in code for own-receipt echo suppression (if not retained for echo, they are to be removed — no new build in this docs-only change).
+3. **In-scope POC is now Flows A (web), C (web-only kitchen advance), D (Loyverse down).** Gate hypotheses are H1, H2, H5-web, H6, H7-web (< 5 s web only; no POS < 15 s target), H8-web (own-receipt echo only).
+
+### Alternatives considered (and rejected)
+
+- Unified board with POS ingestion via `receipts.update` webhook + `GET /receipts` polling: rejected — API timing (only-at-charge) makes it late for kitchen flow; duplication/echo risk; no validated benefit.
+
+### Consequences
+
+- `/cocina` cards carry no origin badge (all orders are web); `origin` / `webhook_events` ingest fields are out of scope for the board (retained only as own-receipt echo suppression, if at all).
+- Human test plan reduces to H1, H2, H5-web, H6, H7-web, H8-web (echo). H3/H4/H5-POS/H8-POS evidence placeholders above are **superseded — will not be collected**.
+- Costs unchanged (budget estimates only).
+
+### Evidence
+
+- No new device evidence in this amendment. H2 real-device proof (API receipt absent from KDS) is still required to validate the underlying premise.
+
+## Amendment 2026-11-29 — human PASS H1, H2, H5-web, H6, H7-web, H8-web — Gate CLOSED
+
+- Date: 2026-11-29. Tester: human, Loyverse test account `bilysoftware` (Spanish). H3/H4/H5-POS/H8-POS remain OUT OF SCOPE per split-screen 2026-11-22.
+- Fixes applied for the run: (1) `money_amount` sent as number; (2) live catalog boot sync replaces static pricelist; (3) `order_id` truncated to 20 chars in receipt note (e.g. `ac341acdd09544a2a0ac`); (4) web-only latency/dupe checks confirmed; (5) no secrets changed.
+- Gate: **CLOSED as of 2026-11-29 per human decision.** H1, H2, H5-web, H6, H7-web, H8-web remain PASS; H3/H4/H5-POS/H8-POS remain OUT OF SCOPE per split-screen 2026-11-22.
+- Evidence: **omitted by tester choice — H1 Backoffice screenshot and H2 KDS photo not attached.**
+- Risk: future audits cannot verify without captures.
+
+## Next steps (as of 2026-11-22 amendment: H1, H2, H5-web, H7-web + H6/H8-web echo only; H3/H4/H5-POS/H8-POS OUT OF SCOPE)
 
 1. Human: local run per `docs/POC_RUNBOOK.md` (DB reset → types → build → tests).
-2. Human: replace seed UUIDs with TEST-account variant ids; run H1–H5/H7 on real Loyverse + real tablet; attach evidence above.
-3. Human: confirm H6/H8 against live Loyverse (token-invalidated run).
+2. Human: replace seed UUIDs with TEST-account variant ids; run H1, H2, H5-web, H7-web on real Loyverse + real tablet; attach evidence above.
+3. Human: confirm H6/H8-web (echo) against live Loyverse (token-invalidated run).
 4. `writer`: update **this ADR** per-hypothesis with PASS/FAIL + evidence; record GO / GO-WITH-ADJUSTMENT / RETHINK / STOP. The orchestrator risk gate opens only then.
 5. `dba`: apply the corrected RLS-lockdown note (stale WHY paragraph in `docs/POC_PROD_RLS_LOCKDOWN.draft.sql` describes permissive policies that were never created — migration is default-deny with no policies; corrected text proposed in the runbook appendix).

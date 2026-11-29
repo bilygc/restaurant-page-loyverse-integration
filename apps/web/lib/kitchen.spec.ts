@@ -5,12 +5,12 @@ import {
   columnAccentClass,
   columnTitle,
   nextState,
-  originBadgeClass,
-  originLabel,
   stateLabel,
   syncBadgeClass,
   syncLabel,
+  webOrderBadgeClass,
 } from './kitchen';
+import { M } from './messages';
 
 describe('BOARD_COLUMNS', () => {
   it('is exactly the three non-terminal columns, in display order', () => {
@@ -31,20 +31,33 @@ describe('nextState', () => {
 });
 
 describe('Spanish labels (es-MX)', () => {
-  it('stateLabel / columnTitle', () => {
+  it('stateLabel / columnTitle / syncLabel', () => {
     expect(stateLabel('nuevo')).toBe('Nuevo');
     expect(stateLabel('en_preparacion')).toBe('En preparación');
     expect(stateLabel('listo')).toBe('Listo');
     expect(stateLabel('entregado')).toBe('Entregado');
     expect(columnTitle('en_preparacion')).toBe('En preparación');
-  });
-
-  it('originLabel / syncLabel', () => {
-    expect(originLabel('web')).toBe('Web');
-    expect(originLabel('pos')).toBe('POS');
     expect(syncLabel('pending')).toBe('Pendiente');
     expect(syncLabel('synced')).toBe('Sincronizado');
     expect(syncLabel('failed')).toBe('Con reintento');
+  });
+});
+
+describe('web-only board (POS orders stay in Loyverse KDS)', () => {
+  it('renders a single static "Web" badge with no amber/POS origin branch', () => {
+    expect(webOrderBadgeClass).toContain('blue');
+    expect(webOrderBadgeClass).not.toContain('amber');
+    expect(M.webOrderBadge).toBe('Web');
+  });
+
+  it('no longer exposes the origin label map or the "Origen" caption', () => {
+    expect(M).not.toHaveProperty('originLabels');
+    expect(M).not.toHaveProperty('originCaption');
+  });
+
+  it('states the web-only scope explicitly in the header copy', () => {
+    expect(M.kitchenScopeNote).toContain('Solo pedidos web');
+    expect(M.kitchenScopeNote).toContain('Loyverse');
   });
 });
 
@@ -61,11 +74,6 @@ describe('advanceLabel', () => {
 });
 
 describe('presentation class maps', () => {
-  it('originBadgeClass distinguishes web vs pos', () => {
-    expect(originBadgeClass('web')).toContain('blue');
-    expect(originBadgeClass('pos')).toContain('amber');
-  });
-
   it('syncBadgeClass covers all three sync statuses', () => {
     expect(syncBadgeClass('synced')).toContain('emerald');
     expect(syncBadgeClass('pending')).toContain('slate');
