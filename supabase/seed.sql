@@ -1,5 +1,42 @@
--- Seed data placeholder.
+-- ============================================================================
+-- supabase/seed.sql — POC Slice 1 (dba, 2026-11-15)
 --
--- Intentionally EMPTY (comment-only). `supabase db reset` loads this file
--- after migrations. Only fictional/synthetic data will be added by a later
--- `dba` task; no real customer data, ever.
+-- Fictional / synthetic data ONLY. No real customer data, ever.
+-- Loaded by `supabase db reset` after migrations (config.toml [db.seed] →
+-- sql_paths = ["./seed.sql"]).
+--
+-- >>> HUMAN TESTER — READ BEFORE RUNNING H1 <<<
+-- public.loyverse_item_mappings is intentionally EMPTY in this seed file. Real
+-- Loyverse variant ids are written at BOOT by the LIVE catalog sync
+-- (LOYVERSE_SYNC_ON_BOOT -> resolveBootPricelist() ->
+-- db.upsertLoyverseItemMappings()) from your Loyverse **TEST account** only.
+-- Do NOT hardcode variant ids here and NEVER paste production IDs. Use a
+-- separate Loyverse test account (ADR 0001 §Human-test environment notes).
+-- Real POST /receipts calls need those live-synced ids; test receipts affect
+-- reports / inventory in that account: clean up after the H1–H8 run by
+-- VOIDING / REFUNDING them (see ADR 0001 + report).
+--
+-- NOTE (dev handoff — updated by dba after dev's DB-backed resolver):
+-- The API no longer uses a static-only pricelist. The BOOT-TIME resolver
+-- resolveMenuVariantIds() in apps/api/src/menu/menu-pricelist.ts READS this
+-- table via Database.getLoyverseItemMappings() (supabase.database.ts) and
+-- PREFERS it over the env LOYVERSE_VARIANT_IDS fallback / in-code UUID-shaped
+-- placeholders. Boot LIVE-SYNC (resolveBootPricelist() in
+-- loyverse-catalog-sync.ts) UPSERTS the real TEST-account variant ids here, so
+-- THIS TABLE IS THE SOURCE at runtime and is deliberately left EMPTY by seed.
+-- >>> RESOLVED: the 3 all-zeros PLACEHOLDER UUID seed rows were REMOVED.
+-- >>> isUuid() accepted them, so the resolver would have sent fake variant ids
+-- >>> to POST /receipts, and `supabase db reset` re-seeded them each reset.
+-- >>> The table now stays empty; live sync is the only source. NEVER put
+-- >>> production ids in this file (see header above).
+-- `reference_variant_id` is the second id carried by the mapping (oracle spec);
+-- it is not consumed by the API.
+--
+-- We deliberately DO NOT seed orders / order_items / outbox_jobs: inserting a
+-- web `orders` row would enqueue a create_receipt job and generate a REAL test
+-- receipt in Loyverse. This seed file inserts NO rows at all; the only lookup
+-- table (public.loyverse_item_mappings) is populated by boot live-sync.
+-- ============================================================================
+
+-- Intentionally NO INSERTs: public.loyverse_item_mappings stays EMPTY so boot
+-- live-sync can upsert real Loyverse TEST-account variant UUIDs. See header.

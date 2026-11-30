@@ -8,6 +8,7 @@
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main.js",
+    "test": "vitest run --root ../..",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

@@ -349,22 +349,24 @@ También separaría tus herramientas de desarrollo multiagente (modelos, APIs de
 
 # **9. POC: integración con Loyverse y pantalla de cocina propia**
 
+> **Decisión split-screen (2026-11-22):** `/cocina` = solo pedidos web; el POS se queda en el KDS de Loyverse en su propia pantalla. Sin tablero unificado ni ingesta del POS.
+
 ## **9.1 Objetivo**
 
 Validar, antes de comprometer el alcance, que el sitio web puede registrar sus ventas en Loyverse a través de la API y que la cocina puede seguir esas ventas en una **pantalla propia**.
 
 La premisa de partida es que los recibos creados mediante la API de Loyverse **no envían la orden al KDS de Loyverse**. Por eso el diseño del POC es:
 
-- **Loyverse** funciona como registro de ventas (recibos, reportes, inventario).
-- **Una pantalla propia de cocina** funciona como KDS y muestra **todas** las órdenes, sin importar su origen:
-  - las hechas desde el sitio web;
-  - las hechas en el POS de Loyverse (integradas a la pantalla).
+- **Loyverse** funciona como registro de ventas (recibos, reportes, inventario). Su **KDS propio** sigue atendiendo los pedidos del POS / dine-in en su propia pantalla — no hay tablero unificado.
+- **Nuestra pantalla `/cocina` es un KDS solo-web**: muestra **únicamente** los pedidos hechos desde el sitio web. No ingiere ventas del POS.
 
 Esta premisa debe confirmarse en la primera prueba del POC (H2), con evidencia.
 
-**Dentro del alcance:** creación de recibos por API, lectura de ventas hechas en el POS, pantalla de cocina, pago simulado, manejo de fallos de Loyverse.
+**Decisión split-screen (2026-11-22):** `/cocina` = SOLO PEDIDOS WEB; los pedidos del POS se quedan en el KDS de Loyverse en su propia pantalla. Racional: la API de Loyverse expone recibos (`POST`/`GET /receipts`), sin endpoints de escritura `/orders`, `/kds` ni `/dining-options` (ver `docs/adr/0001-loyverse-poc-and-kitchen-screen.md:54-61`, investigación de `librarian`); visibilidad del POS por API solo al cobrar (limitación H4); se evita la complejidad de webhook/poller/supresión de eco para ingesta del POS.
 
-**Fuera del alcance:** Stripe real, correos, diseño final de la interfaz, cuentas de clientes, reembolsos, sincronización de inventario y de menú, varias sucursales.
+**Dentro del alcance:** creación de recibos por API, pantalla de cocina solo-web, pago simulado, manejo de fallos de Loyverse.
+
+**Fuera del alcance:** Stripe real, correos, diseño final de la interfaz, cuentas de clientes, reembolsos, sincronización de inventario y de menú, varias sucursales, **lectura de ventas del POS / ingesta del Flujo B (OUT OF SCOPE por decisión split-screen — el POS se queda en el KDS de Loyverse)**.
 
 ## **9.2 Arquitectura del POC**
 
@@ -374,15 +376,15 @@ Sitio web (Next.js) ──► API (NestJS) ──► Supabase (PostgreSQL)
                           ├─ PaymentGateway (SIMULADO, sustituye a Stripe)
                           └─ PosGateway ──► API de Loyverse (crear recibo)
 
-POS de Loyverse ──► webhook de recibos (o consulta periódica) ──► API ──► Supabase
-
-Pantalla de cocina (/cocina, en tablet) ◄── API (consulta periódica o SSE) ◄── Supabase
+Pantalla de cocina (/cocina, en tablet, SOLO-WEB) ◄── API (consulta periódica o SSE) ◄── Supabase
 ```
+
+> Decisión split-screen (2026-11-22): se elimina la flecha `POS de Loyverse ──► webhook/consulta ──► API ──► Supabase`. El KDS de Loyverse atiende el POS/dine-in en su propia pantalla; `/cocina` no ingiere ventas del POS.
 
 Decisiones del POC:
 
 - Los pedidos web se muestran en cocina desde **nuestra base de datos**, sin depender de que Loyverse responda.
-- Los pedidos del POS entran a nuestra base cuando la API de Loyverse los expone.
+- El KDS de Loyverse atiende los pedidos del POS en su propia pantalla; nuestra API no los ingiere (Flujo B fuera de alcance).
 - El estado de cocina (nuevo, en preparación, listo, entregado) vive solo en nuestra base. Loyverse no se actualiza con ese estado.
 - La actualización de la pantalla usa consulta periódica o SSE. Supabase Realtime solo se evalúa si lo anterior no alcanza.
 
@@ -393,18 +395,15 @@ Decisiones del POC:
 1. El cliente arma el carrito y pulsa "Simular pago".
 2. La API recalcula el total, registra el pedido y lo marca como pagado con el pago simulado.
 3. La API crea el recibo en Loyverse y guarda el identificador del recibo.
-4. El pedido aparece en la pantalla de cocina con el origen "Web".
+4. El pedido aparece en la pantalla de cocina solo-web (sin insignia de origen: todos son web).
 
-**Flujo B: venta hecha en el POS de Loyverse**
+**Flujo B: venta hecha en el POS de Loyverse — ELIMINADO / SUPERSEDED (decisión split-screen 2026-11-22)**
 
-1. El personal registra una venta en el POS.
-2. Loyverse notifica por webhook (o la API consulta recibos nuevos periódicamente).
-3. La API obtiene el recibo, lo convierte en pedido de cocina y lo guarda.
-4. Aparece en la pantalla con el origen "POS".
+El POS se queda en el KDS de Loyverse en su propia pantalla. No hay ingesta hacia `/cocina` (sin webhook ni consulta periódica de recibos del POS). Se conserva el número "B" solo como referencia histórica.
 
-**Flujo C: cocina avanza el pedido**
+**Flujo C: cocina avanza el pedido (solo-web)**
 
-La cocina cambia el estado desde la pantalla. El cambio se guarda en nuestra base. Los pedidos web y los del POS se tratan igual.
+La cocina cambia el estado desde la pantalla. El cambio se guarda en nuestra base. Solo aplica a pedidos web.
 
 **Flujo D: Loyverse falla**
 
@@ -416,12 +415,12 @@ Se desconecta o se invalida el token de Loyverse y se crea un pedido web. Se esp
 | -- | ------------- | ----------------- |
 | H1 | La API crea un recibo a partir de un pedido web, con tienda, tipo de pago y artículos mapeados | El recibo aparece en el back office de Loyverse con los artículos, cantidades y total correctos |
 | H2 | Un recibo creado por API **no** llega al KDS de Loyverse | Captura o video del KDS sin la orden. Queda como evidencia en el ADR |
-| H3 | Las ventas del POS llegan a nuestra API | Por webhook o por consulta periódica, con la latencia medida. Se confirma si el recibo creado por la API también dispara el webhook, para evitar duplicados |
-| H4 | Momento en que una orden del POS es visible por API | Se documenta si aparece al enviarla a cocina o solo al cobrarla. Si solo aparece al cobrar, se documenta la limitación y la alternativa |
-| H5 | El recibo trae lo que cocina necesita | Artículos, cantidades, modificadores, notas, tipo de servicio (mesa, llevar), número de orden y hora |
+| H3 | ~~Las ventas del POS llegan a nuestra API~~ — **OUT OF SCOPE (decisión split-screen 2026-11-22: el POS se queda en el KDS de Loyverse; sin ingesta)** | ~~Por webhook o por consulta periódica, con la latencia medida. Se confirma si el recibo creado por la API también dispara el webhook, para evitar duplicados~~ — no aplica |
+| H4 | ~~Momento en que una orden del POS es visible por API~~ — **OUT OF SCOPE (decisión split-screen 2026-11-22)** | ~~Se documenta si aparece al enviarla a cocina o solo al cobrarla. Si solo aparece al cobrar, se documenta la limitación y la alternativa~~ — no aplica; el POS se queda en el KDS de Loyverse |
+| H5 | El recibo web trae lo que cocina necesita (artículos, cantidades, notas, tipo de servicio, número de orden y hora) | La tarjeta solo-web muestra todo lo necesario. ~~La porción H5-POS (tarjeta de origen POS) queda OUT OF SCOPE por la decisión split-screen~~ |
 | H6 | Resiliencia ante fallos de Loyverse | Con Loyverse caído, el pedido web sigue en cocina y el recibo se reintenta hasta crearse. No se pierde ni se duplica ningún pedido |
-| H7 | Latencia de extremo a extremo | Meta inicial: pedido web visible en cocina en menos de 5 s. Pedido del POS visible en menos de 15 s. Las metas se ajustan con los resultados |
-| H8 | Sin duplicados | Un pedido web no aparece dos veces en cocina cuando su recibo regresa por webhook o por consulta periódica (se deduplica por el identificador del recibo) |
+| H7 | Latencia de extremo a extremo | Meta inicial: pedido web visible en cocina en menos de 5 s. ~~La meta de pedido del POS (< 15 s) queda OUT OF SCOPE por la decisión split-screen~~. Las metas se ajustan con los resultados |
+| H8 | Sin duplicados (eco solo-web) | Un pedido web no aparece dos veces en cocina. La deduplicación por identificador de recibo se conserva solo como supresión de eco de recibos propios; la ingesta del POS queda OUT OF SCOPE y el poller/webhook de ingesta está deshabilitado salvo que se conserve solo para eco (si no, se retira) |
 
 Antes de construir, `librarian` confirma en la documentación de Loyverse el método de autenticación, los eventos de webhook disponibles, los límites de uso y cualquier requisito del plan de la cuenta. Lo que la documentación no confirme se prueba en el POC.
 
@@ -445,32 +444,34 @@ Antes de construir, `librarian` confirma en la documentación de Loyverse el mé
 
 **Base de datos (propuesta, la confirma el agente de base de datos):**
 
-- Pedidos con origen (`web` o `pos`), estado de cocina, identificador del recibo de Loyverse y estado de sincronización.
+- Pedidos web con estado de cocina, identificador del recibo de Loyverse y estado de sincronización (sin columna de origen dual: todos son web por decisión split-screen).
 - Partidas del pedido con nombre y precio como se vendieron.
-- Eventos recibidos de Loyverse, únicos por identificador de recibo, para evitar duplicados.
+- Registro de recibos propios por identificador de recibo, solo para supresión de eco (la ingesta de ventas del POS queda OUT OF SCOPE; si el poller/webhook no se conserva ni para eco, se retira).
 - Mapeo entre artículos del menú y artículos o variantes de Loyverse.
 - Cola de reintentos para crear recibos.
 
-**Pantalla `/cocina`:**
+**Pantalla `/cocina` (solo-web, sin insignia de origen):**
 
 - Columnas: nuevo, en preparación, listo.
-- Cada tarjeta muestra el origen, el número de orden, los artículos con notas y el tiempo transcurrido.
+- Cada tarjeta muestra el número de orden, los artículos con notas y el tiempo transcurrido (todos los pedidos son web; no hay insignia de origen).
 - Botón para avanzar el estado y alerta sonora al llegar un pedido.
 - Acceso con un PIN simple (el POC no incluye autenticación completa).
+
+> Decisión split-screen (2026-11-22): el campo `origen` (`web`/`pos`) y la tabla `webhook_events` de ingesta quedan fuera del alcance del tablero. Se conservan en el esquema solo como supresión de eco de recibos propios, si el poller se conserva para eco; si no, se retiran.
 
 ## **9.8 Criterios de decisión**
 
 | Resultado | Decisión |
 | --------- | -------- |
-| H1, H5, H6 y H8 se cumplen, y H3 funciona por webhook o por consulta periódica | **Adelante**: la pantalla propia entra al alcance y se cotiza |
-| H4 muestra que las órdenes del POS solo se ven al cobrar | **Adelante con ajuste**: se documenta la limitación y se evalúan alternativas (por ejemplo, que el personal capture las órdenes de mesa en la pantalla propia, o que la pantalla muestre las del POS solo al cobrar) |
+| H1, H5-web, H6 y H8-web (eco) se cumplen | **Adelante**: la pantalla solo-web entra al alcance y se cotiza; el POS se queda en el KDS de Loyverse (decisión split-screen 2026-11-22) |
+| H3/H4/H5-POS/H8-POS | **OUT OF SCOPE por decisión split-screen (2026-11-22)**: el POS se queda en el KDS de Loyverse en su propia pantalla; no hay tablero unificado ni ingesta del POS |
 | H1 falla por limitaciones de la API o del plan de Loyverse | **Replantear**: usar Loyverse solo como POS en el local y llevar los pedidos web en nuestro propio sistema, con registro manual o diferido en Loyverse |
 | H6 falla (se pierden pedidos) | **No avanzar** hasta corregir. Es una condición obligatoria |
 
 ## **9.9 Entregables, duración y costo**
 
-- Demo funcional de los flujos A, B, C y D.
-- Un registro de decisión (ADR) en `docs/adr/` con los resultados de H1 a H8, las capturas de evidencia y la decisión tomada.
+- Demo funcional de los flujos A, C (solo-web) y D. Flujo B fuera de alcance por decisión split-screen.
+- Un registro de decisión (ADR) en `docs/adr/` con los resultados de H1, H2, H5-web, H6, H7-web y H8-web (eco), las capturas de evidencia y la decisión tomada (H3/H4/H5-POS/H8-POS: OUT OF SCOPE por split-screen).
 - Lista de limitaciones y riesgos encontrados.
 - Ajuste del alcance y de la cotización (pantalla de cocina, reintentos, mantenimiento).
 - Duración estimada: **3 a 5 días hábiles**. Es una estimación, no una medición.
@@ -483,12 +484,12 @@ La compuerta de riesgo abierto del orquestador se libera cuando existe el ADR co
 1. `librarian`: investiga la API de Loyverse y define qué debe verificar cada hipótesis.
 2. `oracle`: confirma el diseño del POC y los criterios de decisión.
 3. `dba`: crea el esquema mínimo en el Supabase local.
-4. `dev`: implementa el gateway simulado, el gateway de Loyverse, el módulo de cocina y los reintentos.
-5. `frontend`: construye la pantalla `/cocina` y el flujo mínimo del sitio.
-6. `code-review`: revisa seguridad (tokens, webhook, el candado del pago simulado).
+4. `dev`: implementa el gateway simulado, el gateway de Loyverse (solo creación de recibos + reintentos), el módulo de cocina solo-web y los reintentos. Sin paso de construcción de ingesta del POS: poller/webhook de ingesta deshabilitado (salvo que se conserve solo para supresión de eco; si no, se retira).
+5. `frontend`: construye la pantalla `/cocina` solo-web y el flujo mínimo del sitio.
+6. `code-review`: revisa seguridad (tokens, el candado del pago simulado; webhook/poller de ingesta fuera de alcance).
 7. `writer`: registra el ADR con los resultados.
 
-Las pruebas H1 a H5 y H7 se ejecutan en Loyverse real y las hace una persona. Los agentes preparan el código y los guiones de prueba.
+Las pruebas H1, H2, H5-web y H7-web se ejecutan en Loyverse real y las hace una persona. Los agentes preparan el código y los guiones de prueba. H3/H4/H5-POS/H8-POS no se ejecutan (OUT OF SCOPE por split-screen).
 
 ## **Mi conclusión**
 
@@ -501,7 +502,7 @@ Para este restaurante presentaría el proyecto de esta manera:
 
 Advertencias finales:
 
-1. Con la premisa actual (los recibos creados por la API no llegan al KDS de Loyverse), la solución es una pantalla de cocina propia. Su viabilidad se valida con el POC de la sección 9 antes de comprometer el alcance. Esa pantalla no está incluida en el costo de infraestructura calculado ni, probablemente, en el estimado de desarrollo; el POC permitirá cotizarla.
+1. Con la premisa actual (los recibos creados por la API no llegan al KDS de Loyverse), la solución es pantalla dividida: `/cocina` solo-web + KDS de Loyverse para el POS/dine-in en su propia pantalla, sin tablero unificado (decisión split-screen 2026-11-22; ingesta del POS fuera de alcance). Su viabilidad se valida con el POC de la sección 9 antes de comprometer el alcance. Esa pantalla no está incluida en el costo de infraestructura calculado ni, probablemente, en el estimado de desarrollo; el POC permitirá cotizarla.
 2. Con NestJS, hay que medir la memoria y el tiempo de arranque de la API en Render antes de decidir entre el servicio de $7 y el de $25.
 
 Esto te permite ofrecer una solución profesional y, sobre todo, evitar absorber tú los gastos operativos del negocio.
