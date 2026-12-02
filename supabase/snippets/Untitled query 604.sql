@@ -1,0 +1,1 @@
+SELECT * FROM loyverse_item_mappings;

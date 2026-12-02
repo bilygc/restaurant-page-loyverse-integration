@@ -1,3 +1,102 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: #0f0f10;
+    color: #ececec;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background: rgba(232, 169, 60, 0.35);
+    color: #fff;
+  }
+
+  /* Visible focus on every interactive element (WCAG 2.2 AA). */
+  :focus-visible {
+    outline: 2px solid #e8a93c;
+    outline-offset: 2px;
+  }
+}
+
+@layer utilities {
+  /* Dark marble / black-stone texture behind the storefront. */
+  .bg-texture {
+    background-color: #0f0f10;
+    background-image:
+      radial-gradient(900px 520px at 8% -12%, rgba(232, 169, 60, 0.07), transparent 70%),
+      radial-gradient(760px 520px at 100% 0%, rgba(244, 124, 109, 0.05), transparent 70%),
+      url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='160'%20height='160'%3E%3Cfilter%20id='n'%3E%3CfeTurbulence%20type='fractalNoise'%20baseFrequency='0.9'%20numOctaves='2'%20stitchTiles='stitch'/%3E%3C/filter%3E%3Crect%20width='100%25'%20height='100%25'%20filter='url(%23n)'%20opacity='0.045'/%3E%3C/svg%3E");
+    background-repeat: no-repeat, no-repeat, repeat;
+    background-size: auto, auto, 160px 160px;
+  }
+
+  /* Subtle black-marble veins for the order-history band. */
+  .bg-marble {
+    background-color: #141414;
+    background-image:
+      radial-gradient(70% 90% at 22% 8%, rgba(255, 255, 255, 0.04), transparent 62%),
+      repeating-linear-gradient(118deg, transparent 0 42px, rgba(255, 255, 255, 0.018) 42px 43px, transparent 43px 96px),
+      repeating-linear-gradient(64deg, transparent 0 66px, rgba(232, 169, 60, 0.02) 66px 67px, transparent 67px 150px);
+  }
+
+  /* Left-to-right scrim for the desktop hero (keeps the gold copy readable). */
+  .scrim-l {
+    background: linear-gradient(
+      90deg,
+      rgba(8, 8, 9, 0.97) 0%,
+      rgba(8, 8, 9, 0.88) 34%,
+      rgba(8, 8, 9, 0.35) 64%,
+      rgba(8, 8, 9, 0.08) 100%
+    );
+  }
+
+  /* Bottom-up scrim for the mobile hero. */
+  .scrim-b {
+    background: linear-gradient(
+      0deg,
+      rgba(8, 8, 9, 0.94) 0%,
+      rgba(8, 8, 9, 0.55) 34%,
+      rgba(8, 8, 9, 0.05) 72%,
+      transparent 100%
+    );
+  }
+
+  .scrollbar-sugoi {
+    scrollbar-width: thin;
+    scrollbar-color: #3a3a3a transparent;
+  }
+  .scrollbar-sugoi::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .scrollbar-sugoi::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scrollbar-sugoi::-webkit-scrollbar-thumb {
+    background: #3a3a3a;
+    border-radius: 9999px;
+  }
+  .scrollbar-sugoi::-webkit-scrollbar-thumb:hover {
+    background: #e8a93c;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}

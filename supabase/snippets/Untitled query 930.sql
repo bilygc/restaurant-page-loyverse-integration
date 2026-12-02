@@ -1,0 +1,1 @@
+UPDATE orders SET sync_status='pending' WHERE id='ac341acd-d095-44a2-a0ac-6a3a120b6e49';
