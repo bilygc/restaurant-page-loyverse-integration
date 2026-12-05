@@ -1,5 +1,4 @@
 import { Suspense } from 'react';
-import Link from 'next/link';
 import { OrderFlow } from '@/components/OrderFlow';
 import { fetchMenu } from '@/lib/server-api';
 import type { MenuResult } from '@/lib/menu';
@@ -9,27 +8,34 @@ import { M } from '@/lib/messages';
 // prerender it as static content (prices/totals must always come from the API).
 export const dynamic = 'force-dynamic';
 
-/** Suspense fallback → the "loading" state for the customer screen. */
-function MenuLoading() {
+/** Suspense fallback → dark, full-page "loading" state for the customer screen. */
+function StorefrontSkeleton() {
   return (
-    <section aria-busy="true" aria-label={M.menuHeading} className="flex flex-col gap-3">
-      <div className="h-6 w-24 animate-pulse rounded bg-slate-200" />
-      {[0, 1, 2].map((i) => (
-        <div
-          key={i}
-          className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4"
-        >
-          <div className="flex flex-col gap-2">
-            <div className="h-4 w-32 animate-pulse rounded bg-slate-200" />
-            <div className="h-3 w-16 animate-pulse rounded bg-slate-100" />
-          </div>
-          <div className="h-11 w-20 animate-pulse rounded-lg bg-slate-200" />
+    <div className="min-h-screen bg-texture">
+      <div className="border-b border-line/60 bg-night-900/90">
+        <div className="mx-auto flex max-w-[1400px] items-center gap-4 px-4 py-4 md:px-8">
+          <div className="h-9 w-28 animate-pulse rounded bg-white/10" />
+          <div className="h-8 w-44 animate-pulse rounded-pill bg-white/5" />
+          <div className="ml-auto h-9 w-9 animate-pulse rounded-full bg-white/10" />
         </div>
-      ))}
+      </div>
+      <div className="mx-auto max-w-[1400px] px-4 pt-6 md:px-8">
+        <div className="h-[340px] animate-pulse rounded-sheet bg-white/5 md:h-[420px]" />
+        <div className="mt-6 hidden justify-center gap-8 md:flex">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-6 w-36 animate-pulse rounded bg-white/5" />
+          ))}
+        </div>
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-64 animate-pulse rounded-card bg-white/5" />
+          ))}
+        </div>
+      </div>
       <p role="status" className="sr-only">
         {M.menuLoading}
       </p>
-    </section>
+    </div>
   );
 }
 
@@ -52,24 +58,8 @@ async function MenuSection() {
 
 export default function HomePage() {
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 px-4 py-6 sm:px-6">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{M.brandTitle}</h1>
-        <p className="text-sm text-slate-600">{M.brandSubtitle}</p>
-      </header>
-
-      <Suspense fallback={<MenuLoading />}>
-        <MenuSection />
-      </Suspense>
-
-      <footer className="mt-auto border-t border-slate-200 pt-4">
-        <Link
-          href="/cocina"
-          className="inline-flex min-h-[44px] items-center text-sm font-medium text-slate-500 underline underline-offset-4 hover:text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-        >
-          {M.kitchenLink}
-        </Link>
-      </footer>
-    </main>
+    <Suspense fallback={<StorefrontSkeleton />}>
+      <MenuSection />
+    </Suspense>
   );
 }

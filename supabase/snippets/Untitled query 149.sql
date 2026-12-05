@@ -1,0 +1,1 @@
+SELECT menu_item_id, variant_id, quantity, unit_price_centavos FROM order_items WHERE order_id='ac341acd-d095-44a2-a0ac-6a3a120b6e49';
